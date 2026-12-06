@@ -2,7 +2,7 @@
 
 Run the complete battery from the repository root with::
 
-    pytest -q test_ex0_generalized.py
+    pytest -q tests/test_ex0_generalized.py
 
 The parameterized tests below collect as 124 independent pytest cases.  They
 exercise public behaviour rather than implementation details, so the file can
