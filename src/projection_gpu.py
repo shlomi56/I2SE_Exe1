@@ -35,6 +35,9 @@ except ImportError:  # pragma: no cover - torch is in requirements.txt
 
 INTERPOLATION_MODES = ("nearest", "trilinear")
 _FALLBACK_SHAPE = (10, 10)
+# Grid samples (rows x longest row) per device pass; bounds peak device memory
+# to a few hundred MB (positions, indices and temporaries per sample).
+DEFAULT_MAX_SAMPLES = 1 << 22
 
 
 def available_gpu_devices():
@@ -76,13 +79,17 @@ def select_device(preference="auto"):
 def _round_half_even(x):
     """Round to nearest integer, ties to even (matches Python/Numba ``round``).
 
-    ``torch.round`` on MPS rounds ties away from zero, so it is not used.
+    ``torch.round`` is half-to-even on CPU and CUDA but rounds ties away from
+    zero on MPS.  MPS is float32-only, where adding and subtracting 1.5 * 2**23
+    makes the IEEE adder do round-half-even in one cheap pass (exact for
+    ``|x| < 2**22``; voxel coordinates are far below that).
     """
-    f = torch.floor(x)
-    diff = x - f
-    tie_up = torch.remainder(f, 2.0)  # 1 if floor is odd -> round up to even
-    up = torch.where(diff > 0.5, torch.ones_like(f), torch.where(diff < 0.5, torch.zeros_like(f), tie_up))
-    return f + up
+    if x.device.type == "mps":
+        return (x + _RINT_MAGIC_F32) - _RINT_MAGIC_F32
+    return torch.round(x)
+
+
+_RINT_MAGIC_F32 = 12582912.0  # 1.5 * 2**23
 
 
 def _plane_rows(a1_init, a2_init, b, c):
@@ -134,11 +141,12 @@ def _plane_rows(a1_init, a2_init, b, c):
 class TorchProjector:
     """Projects cutting planes through a volume kept resident on a torch device.
 
-    Create once per volume and call :meth:`project` per plane so the volume is
-    uploaded to the device only once.
+    Create once per volume so the volume is uploaded to the device only once.
+    Prefer :meth:`project_iter` / :meth:`project_batch` for many planes: they
+    project whole chunks of planes per device pass with a single copy back.
     """
 
-    def __init__(self, volume, device="auto", interpolation="nearest"):
+    def __init__(self, volume, device="auto", interpolation="nearest", max_samples=DEFAULT_MAX_SAMPLES):
         if not TORCH_AVAILABLE:
             raise RuntimeError("PyTorch is not installed.")
         if interpolation not in INTERPOLATION_MODES:
@@ -146,38 +154,56 @@ class TorchProjector:
         self.device_name = select_device(device)
         self.device = torch.device(self.device_name)
         self.interpolation = interpolation
+        self.max_samples = int(max_samples)
         # MPS has no float64; everywhere else use float64 for exact Numba parity.
         self.dtype = torch.float32 if self.device_name == "mps" else torch.float64
 
         volume = np.ascontiguousarray(volume)
         self.shape = tuple(int(s) for s in volume.shape)
         self.volume = torch.as_tensor(volume, dtype=torch.float32, device=self.device)
-        self._flat = self.volume.reshape(-1)
-        # Zero-padded copy (1 voxel per side) for trilinear: always >= 3 voxels
-        # per axis and samples just outside the volume fade smoothly to 0.
-        self._padded = None
-        if interpolation == "trilinear":
-            self._padded = F.pad(self.volume[None, None], (1, 1, 1, 1, 1, 1))
+        # Zero-padded copy: out-of-volume samples are clamped into the zero
+        # border instead of being masked (fewer full-size passes per sample).
+        # Nearest needs 1 voxel of padding, trilinear 2 (8-corner gather) and
+        # always has >= 3 voxels per axis for grid_sample's normalisation.
+        self._pad = 1 if interpolation == "nearest" else 2
+        self._padded = F.pad(self.volume[None, None], (self._pad,) * 6)
+        self._padded_shape = tuple(int(s) for s in self._padded.shape[2:])
+        self._padded_flat = self._padded.reshape(-1)
         self._use_grid_sample = self.device_name != "mps"
+        # float32 index arithmetic is exact only below 2**24 elements.
+        self._f32_index = self.device_name == "mps" and self._padded_flat.numel() < (1 << 24)
 
     # ------------------------------------------------------------------ sampling
+    def _flat_index(self, ix, iy, iz):
+        """Flat int64 index into the padded volume, clamping into the zero border."""
+        dx, dy, dz = self._padded_shape
+        return (ix.clamp_(0, dx - 1) * dy + iy.clamp_(0, dy - 1)) * dz + iz.clamp_(0, dz - 1)
+
+    def _flat_index_f32(self, pos_int, upper):
+        """Clamp integral float32 coordinates to ``[0, upper]`` and build the flat
+        index in float32 (exact below 2**24), converting to int64 once.  MPS is
+        natively 32-bit, so this is ~40% faster there than int64 arithmetic."""
+        _, dy, dz = self._padded_shape
+        hi = torch.tensor(upper, dtype=torch.float32, device=self.device)
+        r = torch.minimum(torch.clamp_min(pos_int, 0.0), hi)
+        return ((r[..., 0] * dy + r[..., 1]) * dz + r[..., 2]).to(torch.int64)
+
     def _sample_nearest(self, pos):
-        idx = _round_half_even(pos).to(torch.int64)
-        sx, sy, sz = self.shape
-        px, py, pz = idx[..., 0], idx[..., 1], idx[..., 2]
-        inside = (px >= 0) & (px < sx) & (py >= 0) & (py < sy) & (pz >= 0) & (pz < sz)
-        flat = (px.clamp(0, sx - 1) * sy + py.clamp(0, sy - 1)) * sz + pz.clamp(0, sz - 1)
-        return torch.where(inside, self._flat[flat], torch.zeros((), dtype=torch.float32, device=self.device))
+        if self._f32_index:
+            dx, dy, dz = self._padded_shape
+            idx = self._flat_index_f32(_round_half_even(pos) + self._pad, (dx - 1, dy - 1, dz - 1))
+            return self._padded_flat[idx]
+        idx = (_round_half_even(pos) + self._pad).to(torch.int64)
+        return self._padded_flat[self._flat_index(idx[..., 0], idx[..., 1], idx[..., 2])]
 
     def _sample_trilinear(self, pos):
-        # Coordinates in the padded volume.
-        pos = (pos + 1.0).to(torch.float32)
+        pos = (pos + self._pad).to(torch.float32)  # coordinates in the padded volume
         if self._use_grid_sample:
             return self._trilinear_grid_sample(pos)
         return self._trilinear_gather(pos)
 
     def _trilinear_grid_sample(self, pos):
-        dims = torch.tensor([s + 2 for s in self.shape], dtype=torch.float32, device=self.device)
+        dims = torch.tensor(self._padded_shape, dtype=torch.float32, device=self.device)
         norm = pos / (dims - 1) * 2.0 - 1.0  # align_corners=True normalisation
         # grid's last dim is (x, y, z) = (W, H, D) = volume axes (2, 1, 0).
         grid = norm.flip(-1).reshape(1, 1, -1, 1, 3)
@@ -185,49 +211,82 @@ class TorchProjector:
         return out.reshape(pos.shape[:-1])
 
     def _trilinear_gather(self, pos):
-        padded = self._padded[0, 0]
-        dx, dy, dz = padded.shape
-        flat = padded.reshape(-1)
-        base = torch.floor(pos)
-        frac = pos - base
-        base = base.to(torch.int64)
-        out = torch.zeros(pos.shape[:-1], dtype=torch.float32, device=self.device)
-        for ox in (0, 1):
-            wx = frac[..., 0] if ox else 1.0 - frac[..., 0]
-            ix = base[..., 0] + ox
-            for oy in (0, 1):
-                wy = frac[..., 1] if oy else 1.0 - frac[..., 1]
-                iy = base[..., 1] + oy
-                for oz in (0, 1):
-                    wz = frac[..., 2] if oz else 1.0 - frac[..., 2]
-                    iz = base[..., 2] + oz
-                    inside = (ix >= 0) & (ix < dx) & (iy >= 0) & (iy < dy) & (iz >= 0) & (iz < dz)
-                    lin = (ix.clamp(0, dx - 1) * dy + iy.clamp(0, dy - 1)) * dz + iz.clamp(0, dz - 1)
-                    val = torch.where(inside, flat[lin], torch.zeros((), dtype=torch.float32, device=self.device))
-                    out = out + wx * wy * wz * val
-        return out
+        # 8-corner trilinear (grid_sample 3-D is not implemented on MPS).  A
+        # base clamped into the 2-voxel zero border has 8 zero corners, so no
+        # out-of-bounds masks are needed.
+        base_f = torch.floor(pos)
+        frac = pos - base_f
+        flat = self._padded_flat
+        dx, dy, dz = self._padded_shape
+        if self._f32_index:
+            i000 = self._flat_index_f32(base_f, (dx - 2, dy - 2, dz - 2))
+        else:
+            base = base_f.to(torch.int64)
+            bx = base[..., 0].clamp_(0, dx - 2)
+            by = base[..., 1].clamp_(0, dy - 2)
+            bz = base[..., 2].clamp_(0, dz - 2)
+            i000 = (bx * dy + by) * dz + bz
+        fx, fy, fz = frac[..., 0], frac[..., 1], frac[..., 2]
+        gx, gy, gz = 1.0 - fx, 1.0 - fy, 1.0 - fz
+        sy, sx = dz, dy * dz  # strides along y and x
+        c00 = flat[i000] * gz + flat[i000 + 1] * fz
+        c01 = flat[i000 + sy] * gz + flat[i000 + sy + 1] * fz
+        c10 = flat[i000 + sx] * gz + flat[i000 + sx + 1] * fz
+        c11 = flat[i000 + sx + sy] * gz + flat[i000 + sx + sy + 1] * fz
+        return (c00 * gy + c01 * fy) * gx + (c10 * gy + c11 * fy) * fx
 
-    # ------------------------------------------------------------------ public
-    def project(self, a1, a2, b, c):
-        """Project one plane; returns a float32 numpy array like the Numba kernel."""
-        rows = _plane_rows(a1, a2, b, c)
-        if rows is None:
-            return np.zeros(_FALLBACK_SHAPE, dtype=np.float32)
-        height, width, row_a1, row_dir, row_limit, offset_floor, round_mode = rows
+    # ------------------------------------------------------------------ batching
+    def _chunks(self, planes):
+        """Group planes into chunks of at most ``max_samples`` grid samples.
+
+        Yields ``(chunk_rows, fallbacks)`` where ``chunk_rows`` is a list of
+        ``(plane_position, rows)`` and ``fallbacks`` the positions of degenerate
+        planes; together they cover every plane of the chunk in order.
+        """
+        chunk, fallbacks = [], []
+        n_rows, max_len = 0, 0
+        for i, plane in enumerate(planes):
+            rows = _plane_rows(*plane)
+            if rows is None:
+                fallbacks.append(i)
+                continue
+            h, plane_len = rows[0], int(rows[4].max()) + 1
+            new_rows, new_len = n_rows + h, max(max_len, plane_len)
+            if chunk and new_rows * new_len > self.max_samples:
+                yield chunk, fallbacks
+                chunk, fallbacks = [], []
+                new_rows, new_len = h, plane_len
+            chunk.append((i, rows))
+            n_rows, max_len = new_rows, new_len
+        if chunk or fallbacks:
+            yield chunk, fallbacks
+
+    def _project_chunk(self, chunk):
+        """Project a chunk of planes in one device pass; returns host frames."""
+        floats, ints, shapes = [], [], []
+        out_size = 0
+        for _, (height, width, row_a1, row_dir, row_limit, offset_floor, round_mode) in chunk:
+            floats.append(np.hstack([row_a1, row_dir]))
+            row_base = out_size + np.arange(height, dtype=np.int64) * width
+            ints.append(np.stack([row_limit, offset_floor, round_mode,
+                                  np.full(height, width, dtype=np.int64), row_base], axis=1))
+            shapes.append((out_size, height, width))
+            out_size += height * width
 
         dev, dt = self.device, self.dtype
-        row_a1 = torch.as_tensor(row_a1, dtype=dt, device=dev)
-        row_dir = torch.as_tensor(row_dir, dtype=dt, device=dev)
-        offset_floor = torch.as_tensor(offset_floor, device=dev)
-        round_mode = torch.as_tensor(round_mode, device=dev)
-        row_limit_t = torch.as_tensor(row_limit, device=dev)
+        # Two host->device copies per chunk.
+        f = torch.as_tensor(np.concatenate(floats), dtype=dt, device=dev)
+        i = torch.as_tensor(np.concatenate(ints), device=dev)
+        row_a1, row_dir = f[:, :3], f[:, 3:]
+        row_limit, offset_floor, round_mode, row_width, row_base = i.unbind(1)
+        length = int(max(int(rows[4].max()) for _, rows in chunk)) + 1
 
-        x1 = torch.arange(int(row_limit.max()) + 1, device=dev)
-        pos = row_a1[:, None, :] + x1.to(dt)[None, :, None] * row_dir[:, None, :]  # (H, L, 3)
+        x1 = torch.arange(length, device=dev)
+        pos = row_a1[:, None, :] + x1.to(dt)[None, :, None] * row_dir[:, None, :]  # (R, L, 3)
         base = offset_floor[:, None] + x1[None, :]
         mode = round_mode[:, None]
         x_idx = base + torch.where(mode == 2, torch.remainder(base, 2), mode)
-        valid = (x1[None, :] <= row_limit_t[:, None]) & (x_idx >= 0) & (x_idx < width)
+        valid = (x1[None, :] <= row_limit[:, None]) & (x_idx >= 0) & (x_idx < row_width[:, None])
         # With a .5 row offset, half-to-even rounding maps two consecutive x1
         # to the same column (e.g. 3.5 -> 4 and 4.5 -> 4).  The Numba loop
         # overwrites, so the last sample wins; scatter with duplicate indices
@@ -237,14 +296,38 @@ class TorchProjector:
         valid = valid & ~overwritten
 
         if self.interpolation == "nearest":
-            values = self._sample_nearest(pos[valid])
+            values = self._sample_nearest(pos)
         else:
-            values = self._sample_trilinear(pos[valid])
+            values = self._sample_trilinear(pos)
 
-        rows_idx = torch.arange(height, device=dev)[:, None].expand_as(x_idx)[valid]
-        out = torch.zeros(height * width, dtype=torch.float32, device=dev)
-        out[rows_idx * width + x_idx[valid]] = values
-        return out.reshape(height, width).cpu().numpy()
+        # No boolean indexing (it forces a device sync): every grid sample is
+        # scattered, invalid ones into a trailing dump slot that is discarded.
+        target = torch.where(valid, row_base[:, None] + x_idx, torch.full_like(x_idx, out_size))
+        out = torch.zeros(out_size + 1, dtype=torch.float32, device=dev)
+        out.scatter_(0, target.reshape(-1), values.reshape(-1).to(torch.float32))
+        host = out[:out_size].cpu().numpy()  # the one device->host copy
+        return [host[start:start + h * w].reshape(h, w) for start, h, w in shapes]
+
+    # ------------------------------------------------------------------ public
+    def project_iter(self, planes):
+        """Yield one float32 frame per plane, in order, projecting in batches.
+
+        Planes are grouped into chunks of at most ``max_samples`` samples; each
+        chunk costs one device pass and one copy back to the host, so memory
+        stays bounded while per-frame sync overhead disappears.
+        """
+        for chunk, fallbacks in self._chunks(planes):
+            frames = dict(zip((pos for pos, _ in chunk), self._project_chunk(chunk) if chunk else []))
+            for pos in sorted(frames.keys() | set(fallbacks)):
+                yield frames[pos] if pos in frames else np.zeros(_FALLBACK_SHAPE, dtype=np.float32)
+
+    def project_batch(self, planes):
+        """Project all planes; returns a list of float32 frames."""
+        return list(self.project_iter(planes))
+
+    def project(self, a1, a2, b, c):
+        """Project one plane; returns a float32 numpy array like the Numba kernel."""
+        return next(self.project_iter([(a1, a2, b, c)]))
 
 
 class Projector:
@@ -273,6 +356,17 @@ class Projector:
         if self._torch is None:
             return project_plane_kernel(self._volume, a1, a2, b, c)
         return self._torch.project(a1, a2, b, c)
+
+    def project_iter(self, planes):
+        """Yield one frame per plane (batched on torch, per plane on Numba)."""
+        if self._torch is None:
+            for plane in planes:
+                yield project_plane_kernel(self._volume, *plane)
+        else:
+            yield from self._torch.project_iter(planes)
+
+    def project_batch(self, planes):
+        return list(self.project_iter(planes))
 
 
 def project_plane_gpu(volume, a1, a2, b, c, interpolation="nearest", device="auto"):

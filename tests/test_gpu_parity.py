@@ -247,3 +247,78 @@ def test_real_data_nearest_parity(device):
     projector = TorchProjector(volume, device=device)
     for plane in parse_csv_planes(csv_path)[::10]:
         _assert_nearest_parity(device, project_plane_kernel(volume, *plane), projector.project(*plane))
+
+
+# --------------------------------------------------------------------------- batching
+def _mixed_planes():
+    names = sorted(PLANES)
+    planes = [PLANES[n] for n in names]
+    # Interleave degenerate planes to check ordering and fallback frames.
+    planes.insert(0, DEGENERATE_PLANES["zero_height"])
+    planes.insert(4, DEGENERATE_PLANES["zero_width"])
+    planes.append(DEGENERATE_PLANES["zero_height"])
+    return planes
+
+
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("interpolation", pg.INTERPOLATION_MODES)
+@pytest.mark.parametrize("max_samples", [1, 5000, pg.DEFAULT_MAX_SAMPLES])
+def test_batch_matches_single_plane(random_volume, device, interpolation, max_samples):
+    planes = _mixed_planes()
+    projector = TorchProjector(random_volume, device=device, interpolation=interpolation,
+                               max_samples=max_samples)
+    batch = projector.project_batch(planes)
+    assert len(batch) == len(planes)
+    for plane, frame in zip(planes, batch):
+        single = projector.project(*plane)
+        assert frame.shape == single.shape and frame.dtype == np.float32
+        np.testing.assert_array_equal(frame, single)
+
+
+@pytest.mark.parametrize("device", DEVICES)
+def test_batch_nearest_parity_with_numba(random_volume, device):
+    planes = _mixed_planes()
+    frames = TorchProjector(random_volume, device=device, max_samples=20000).project_batch(planes)
+    for plane, frame in zip(planes, frames):
+        _assert_nearest_parity(device, project_plane_kernel(random_volume, *plane), frame)
+
+
+def test_chunking_splits_and_covers_every_plane(random_volume):
+    planes = _mixed_planes()
+    projector = TorchProjector(random_volume, device="cpu", max_samples=5000)
+    chunks = list(projector._chunks(planes))
+    assert len(chunks) > 1
+    covered = sorted([pos for chunk, _ in chunks for pos, _ in chunk] + [p for _, fb in chunks for p in fb])
+    assert covered == list(range(len(planes)))
+
+
+@pytest.mark.parametrize("device", DEVICES)
+def test_batch_empty_and_iterator(random_volume, device):
+    projector = TorchProjector(random_volume, device=device)
+    assert projector.project_batch([]) == []
+    it = projector.project_iter(_mixed_planes())
+    assert next(it).shape == (10, 10)  # lazily yields frames in order
+
+
+@pytest.mark.parametrize("backend", ["cpu"] + pg.available_gpu_devices())
+def test_projector_batch_api(random_volume, backend):
+    planes = _mixed_planes()
+    projector = Projector(random_volume, backend=backend, interpolation="nearest")
+    frames = projector.project_batch(planes)
+    assert len(frames) == len(planes)
+    for plane, frame in zip(planes, frames):
+        _assert_nearest_parity(projector.device_name, project_plane_kernel(random_volume, *plane), frame)
+
+
+@pytest.mark.skipif("mps" not in DEVICES, reason="MPS not available")
+@pytest.mark.parametrize("interpolation", pg.INTERPOLATION_MODES)
+def test_mps_int64_index_path_matches_f32_path(random_volume, interpolation):
+    """Volumes >= 2**24 voxels use int64 indexing on MPS; both paths must agree."""
+    projector = TorchProjector(random_volume, device="mps", interpolation=interpolation)
+    assert projector._f32_index
+    planes = list(PLANES.values())
+    fast = projector.project_batch(planes)
+    projector._f32_index = False
+    slow = projector.project_batch(planes)
+    for a, b in zip(fast, slow):
+        np.testing.assert_array_equal(a, b)

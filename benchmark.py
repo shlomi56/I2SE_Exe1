@@ -3,11 +3,14 @@
 Usage:
     python3 benchmark.py <file.nrrd> <file.csv> [--png out.png] [--repeats N]
                          [--device auto|gpu|cpu|mps|cuda] [--frame K] [--no-flip]
+                         [--batch-samples N]
 
 Runs every cutting plane through:
   * Numba CPU      - src.projection_cpu.project_plane_kernel (the reference)
   * GPU Nearest    - src.projection_gpu.TorchProjector, nearest-neighbour
   * GPU Trilinear  - src.projection_gpu.TorchProjector, trilinear
+each GPU mode both per-frame (project() per plane) and batched
+(project_batch(): many planes per device pass, one copy back per chunk);
 prints a summary table (total render time, FPS, speedup vs. Numba CPU and a
 quality check against the CPU output) and saves a PNG comparing nearest vs.
 trilinear on one frame, with a zoomed crop of its sharpest edges.
@@ -46,25 +49,35 @@ def parse_args(argv=None):
     parser.add_argument("--device", default="auto", help="torch device for the GPU rows (default: auto)")
     parser.add_argument("--frame", type=int, help="plane index for the PNG (default: middle plane)")
     parser.add_argument("--no-flip", action="store_true", help="do not mirror the PNG like the video export")
+    parser.add_argument("--batch-samples", type=int, default=None,
+                        help="max grid samples per batched device pass (default: engine default)")
     args = parser.parse_args(argv)
     if args.repeats < 1:
         parser.error("--repeats must be >= 1")
+    if args.batch_samples is not None and args.batch_samples < 1:
+        parser.error("--batch-samples must be >= 1")
     return args
 
 
 # ----------------------------------------------------------------------------- timing
-def time_backend(project, planes, repeats):
-    """Warm up, then time ``repeats`` full passes; returns (median_seconds, last_frames)."""
-    project(*planes[0])  # JIT compile / GPU kernel warm-up
+def time_backend(render, planes, repeats):
+    """Warm up, then time ``repeats`` full passes of ``render(planes) -> frames``.
+
+    Returns ``(median_seconds, frames_of_last_run)``.
+    """
+    render(planes)  # JIT compile / GPU kernel warm-up (full pass: batch shapes match)
     times = []
     frames = None
     for _ in range(repeats):
-        frames = []
         start = time.perf_counter()
-        for plane in planes:
-            frames.append(project(*plane))
+        frames = render(planes)
         times.append(time.perf_counter() - start)
     return statistics.median(times), frames
+
+
+def per_frame(project):
+    """Render planes one ``project(a1, a2, b, c)`` call (and host copy) at a time."""
+    return lambda planes: [project(*plane) for plane in planes]
 
 
 def compare_frames(reference, frames):
@@ -80,20 +93,28 @@ def compare_frames(reference, frames):
     return equal / total, abs_diff / total
 
 
-def run_benchmarks(volume, planes, repeats, device_pref):
-    """Run all backends; returns list of result dicts and the frames per backend."""
+def run_benchmarks(volume, planes, repeats, device_pref, max_samples=None):
+    """Run all backends; returns list of result dicts and the frames per backend.
+
+    GPU rows come in two flavours: ``per-frame`` (one device pass and one copy
+    back per plane) and ``batched`` (``project_batch``: chunks of planes per
+    device pass, one copy back per chunk).
+    """
     results, frames = [], {}
 
-    seconds, frames["cpu"] = time_backend(
-        lambda a1, a2, b, c: project_plane_kernel(volume, a1, a2, b, c), planes, repeats)
-    results.append(dict(key="cpu", backend="Numba CPU", device="cpu", seconds=seconds))
+    def add(key, label, device, render):
+        seconds, frames[key] = time_backend(render, planes, repeats)
+        results.append(dict(key=key, backend=label, device=device, seconds=seconds))
+
+    add("cpu", "Numba CPU", "cpu", per_frame(lambda a1, a2, b, c: project_plane_kernel(volume, a1, a2, b, c)))
 
     if TORCH_AVAILABLE:
         device = select_device(device_pref)
+        kwargs = {} if max_samples is None else {"max_samples": max_samples}
         for mode, label in (("nearest", "GPU Nearest"), ("trilinear", "GPU Trilinear")):
-            projector = TorchProjector(volume, device=device, interpolation=mode)
-            seconds, frames[mode] = time_backend(projector.project, planes, repeats)
-            results.append(dict(key=mode, backend=label, device=device, seconds=seconds))
+            projector = TorchProjector(volume, device=device, interpolation=mode, **kwargs)
+            add(f"{mode}_frame", f"{label} (per-frame)", device, per_frame(projector.project))
+            add(mode, f"{label} (batched)", device, projector.project_batch)
     else:
         print("Warning: PyTorch not installed; skipping GPU backends.", file=sys.stderr)
 
@@ -104,6 +125,14 @@ def run_benchmarks(volume, planes, repeats, device_pref):
         r["speedup"] = base / r["seconds"] if r["seconds"] > 0 else float("inf")
         r["match"], r["mad"] = compare_frames(frames["cpu"], frames[r["key"]])
     return results, frames
+
+
+def batching_gains(results):
+    """Per-frame / batched time ratio for each GPU interpolation mode."""
+    by_key = {r["key"]: r for r in results}
+    return {mode: by_key[f"{mode}_frame"]["seconds"] / by_key[mode]["seconds"]
+            for mode in ("nearest", "trilinear")
+            if mode in by_key and f"{mode}_frame" in by_key and by_key[mode]["seconds"] > 0}
 
 
 def format_table(results):
@@ -199,8 +228,12 @@ def main(argv=None):
     print(f"Dataset: {dataset}  volume={volume.shape} ({raw.dtype})  planes={len(planes)}  "
           f"repeats={args.repeats}")
 
-    results, frames = run_benchmarks(volume, planes, args.repeats, args.device)
+    results, frames = run_benchmarks(volume, planes, args.repeats, args.device, args.batch_samples)
     print(format_table(results))
+    gains = batching_gains(results)
+    if gains:
+        print("Batching speedup over per-frame: "
+              + ", ".join(f"{mode} {g:.1f}x" for mode, g in gains.items()))
 
     if "nearest" in frames and "trilinear" in frames:
         idx = len(planes) // 2 if args.frame is None else args.frame

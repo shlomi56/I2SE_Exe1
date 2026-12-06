@@ -30,7 +30,9 @@ def test_benchmark_prints_table_and_writes_png(dataset, tmp_path, capsys):
     code = benchmark.main([str(nrrd_path), str(csv_path), "--png", str(png), "--repeats", "1", "--device", "cpu"])
     assert code == 0
     out = capsys.readouterr().out
-    for label in ("Numba CPU", "GPU Nearest", "GPU Trilinear", "FPS", "Speedup", "1.00x"):
+    for label in ("Numba CPU", "GPU Nearest (per-frame)", "GPU Nearest (batched)",
+                  "GPU Trilinear (per-frame)", "GPU Trilinear (batched)", "FPS", "Speedup", "1.00x",
+                  "Batching speedup over per-frame"):
         assert label in out
     assert "planes=10" in out
     image = cv2.imread(str(png))
@@ -48,6 +50,8 @@ def test_benchmark_nearest_matches_cpu(dataset):
     by_key = {r["key"]: r for r in results}
     assert by_key["cpu"]["speedup"] == pytest.approx(1.0)
     assert by_key["nearest"]["match"] == 1.0
+    assert by_key["nearest_frame"]["match"] == 1.0
+    assert set(benchmark.batching_gains(results)) == {"nearest", "trilinear"}
     assert all(r["fps"] > 0 and r["frames"] == len(planes) for r in results)
 
 
