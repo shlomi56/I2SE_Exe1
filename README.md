@@ -1,7 +1,16 @@
 # I2SE_Exe1
 Algorithm: Implementing a plane projection of 3D volume
+
 ## Overview
-This repository contains the implementation of a 3D-to-2D projection algorithm. The system is built as a command-line interface (CLI) tool that reads a 3D raster data matrix from an `.nrrd` file, processes a series of geometric cutting planes defined in a `.csv` file, and outputs a sequential 2D projection as an `.mp4` video file. 
+This repository implements a 3D-to-2D projection algorithm. It reads a 3D raster matrix from an `.nrrd` file, processes a series of cutting planes defined in a `.csv` file, and outputs the sequence of 2D projections as an `.mp4` video.
+
+Version 2 restructures the original single-file CLI into a modular package and adds:
+
+* **A PyTorch projection engine** for Apple Metal (`mps`), NVIDIA (`cuda`) or the CPU, with **nearest-neighbour** and **trilinear** interpolation, and batched rendering of many planes per GPU pass.
+* **A benchmark script** comparing Numba CPU against the GPU engine (per-frame and batched), with nearest-vs-trilinear comparison images.
+* **An interactive Streamlit web UI** with a synced 3D/2D view, display controls, streaming MP4 export and a benchmarks tab.
+
+The original command `python3 Ex0.py <file.nrrd> <file.csv> <file.mp4>` still works unchanged.
 
 ## Problem Statement
 Given a 3D raster data matrix (M), and a plane (p). Compute the 2D matrix (image) of the projection of p in V.
@@ -15,67 +24,195 @@ Out-of-bounds sampling: If a calculated point on the plane falls outside the bou
 * **Design First:** The implementation is secondary to the design. A well-structured, modular, and optimized approach is required.
 * **Language Agnostic:** The code is implemented in Python
 * **Stability:** The code must be correct and stable, properly handling file parsing, coordinate calculations, and out-of-bounds matrix indexing.
-* **Performance / Runtime:** Code efficiency is highly prioritized due to the scale of the matrices. 
+* **Performance / Runtime:** Code efficiency is highly prioritized due to the scale of the matrices.
   * Given a matrix of size 500^3 bytes, a runtime of **at least 30 FPS is a must**.
-  *A runtime of **at least 100 FPS is expected**.
+  * A runtime of **at least 100 FPS is expected**.
   (On an M2 Mac 2013).
-  
+
+## Architecture
+
+```text
+I2SE_Ex1/
+├── Ex0.py                 # CLI entry point; re-exports the original public functions
+├── app.py                 # Streamlit web UI
+├── benchmark.py           # Multi-backend benchmark (table + comparison PNG)
+├── requirements.txt
+├── src/
+│   ├── io_utils.py        # parse_csv_planes(), normalize_volume_to_uint8(), load_nrrd_volume()
+│   ├── geometry.py        # validate_plane_geometry() -> bool
+│   ├── projection_cpu.py  # project_plane_kernel(): Numba parallel kernel (reference)
+│   ├── projection_gpu.py  # PyTorch engine: device selection, nearest/trilinear, batching
+│   ├── pipeline.py        # run_pipeline(): NRRD + CSV -> validated planes -> MP4
+│   ├── video.py           # StreamingVideoWriter: frames go straight to disk, flipped by default
+│   └── viewer.py          # UI helpers: window/level, colormaps, 3D scene, MP4 export
+├── tests/                 # pytest suite (237 tests)
+├── benchmark_results/     # nearest-vs-trilinear comparison images
+└── data/                  # sample volumes (.nrrd) and cutting planes (.csv)
+```
+
+| Module | Responsibility |
+| :--- | :--- |
+| `src/io_utils.py` | Reads 3- and 4-point CSV rows (with optional leading point count, `#` comments and headers). Loads NRRD files and scales any integer or float type to `uint8`. |
+| `src/geometry.py` | Validates a plane: both legs equal (`\|a1-b\| = \|a2-c\|`) and top edge no longer than the base. Invalid planes are skipped with a warning. |
+| `src/projection_cpu.py` | The original Numba kernel: nearest-neighbour sampling, parallel over output rows, 0 outside the volume. |
+| `src/projection_gpu.py` | `Projector` / `TorchProjector`: one API for all backends. `auto` picks `mps` → `cuda` → `cpu`. `project_batch()` / `project_iter()` render many planes per device pass with one copy back to the CPU. |
+| `src/pipeline.py` | CLI pipeline: validate inputs, skip invalid planes, project, stream to MP4. |
+| `src/video.py` | `StreamingVideoWriter`: writes each frame as it is produced (memory does not grow with frame count). Accepts grayscale or colour frames and applies `cv2.flip(frame, 1)` by default so videos are not mirrored. |
+| `src/viewer.py` | Streamlit-independent UI logic, so it can be unit tested. |
+
+**Data flow:** `.nrrd` → `load_nrrd_volume` → uint8 volume · `.csv` → `parse_csv_planes` → `validate_plane_geometry` → planes → `Projector` (Numba or PyTorch) → float32 frames → `StreamingVideoWriter` → `.mp4`.
+
+### Projection engines
+| Backend | Interpolation | Notes |
+| :--- | :--- | :--- |
+| Numba CPU | nearest | The reference implementation, used by the CLI. |
+| PyTorch `cuda` / `cpu` | nearest, trilinear | Nearest output is identical to Numba (float64 coordinates). Trilinear uses `torch.nn.functional.grid_sample`. |
+| PyTorch `mps` (Apple Silicon) | nearest, trilinear | MPS has no float64, so coordinates are float32. Nearest matches Numba on ≥ 99.99% of pixels on the sample data. 3-D `grid_sample` is not available on MPS, so trilinear uses an equivalent 8-corner gather. A test checks it agrees with `grid_sample`. |
+
+Trilinear samples within one voxel of the boundary fade smoothly to 0. Nearest uses the same rounding as Numba (round half to even), so the engines agree exactly on `.5` ties.
 
 ## Setup & Execution Guide
 
 ### 1. Prerequisites
-Ensure the target machine has:
-* **Python 3.9+** installed (`python3 --version`).
-* **Git** installed (`git --version`).
+* **Python 3.9+** (`python3 --version`)
+* **Git** (`git --version`)
 * System C/C++ compiler tools (required by Numba/LLVM depending on the OS).
+* Optional GPU: Apple Silicon (Metal/MPS) or an NVIDIA GPU with CUDA. Without one, everything runs on the CPU.
 
 ### 2. Clone the Repository
-Open a terminal (macOS/Linux) or Command Prompt/PowerShell (Windows) and clone the repository:
 ```bash
-git clone [https://github.com/shlomi56/I2SE_Exe1.git](https://github.com/shlomi56/I2SE_Exe1.git)
+git clone https://github.com/shlomi56/I2SE_Exe1.git
 cd I2SE_Exe1
 ```
-### 3. Set Up a Virtual Environment (Recommended)
 
+### 3. Create a Virtual Environment and Install Dependencies
 **macOS / Linux:**
 ```bash
-python3 -m venv venv
-source venv/bin/activate
-```
-### 4. Install Dependencies
-
-```bash
+python3 -m venv .venv
+source .venv/bin/activate
 pip install --upgrade pip
-pip install numpy pynrrd opencv-python numba pytest
+pip install -r requirements.txt
 ```
-### 5. Run the Automated Test Suite
+**Windows (PowerShell):**
+```powershell
+python -m venv .venv
+.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+```
+`requirements.txt` installs `numpy`, `numba`, `pynrrd`, `opencv-python`, `torch`, `streamlit`, `plotly` and `pytest`. For CUDA, install the matching `torch` build from [pytorch.org](https://pytorch.org/get-started/locally/) if the default wheel is CPU-only on your platform.
 
+### 4. Run the Test Suite
 ```bash
 python3 -m pytest -v
 ```
-### 6. Run the Application
+
+## Usage
+
+### Command line (`Ex0.py`)
+```bash
+python3 Ex0.py <file.nrrd> <file.csv> <file.mp4> [--no-flip]
+
+# example
+python3 Ex0.py data/onion.nrrd data/onion.csv onion.mp4
+```
+Invalid planes are skipped with a warning, and the run exits with code 1 if none are left. The reported FPS covers projection only, not video encoding. `--no-flip` turns off the horizontal flip.
+
+Existing imports keep working:
+```python
+from Ex0 import project_plane_kernel, validate_plane_geometry, parse_csv_planes, \
+    normalize_volume_to_uint8, run_pipeline, main
+```
+
+### Streamlit web UI (`app.py`)
+```bash
+streamlit run app.py
+```
+Then open http://localhost:8501.
+
+* **Data:** quick-load any sample from `data/` (the matching CSV is selected automatically), or upload your own `.nrrd` and `.csv`. Volumes, planes and projectors are cached with `st.cache_resource`.
+* **Viewer tab:** a 3D Plotly view of the volume bounding box, the plane trajectory and the active cutting plane (corners labelled), next to the projected 2D slice.
+* **Sidebar controls:** slice scrubber, backend (`auto` / `cpu` / `gpu`), interpolation (`nearest` / `trilinear`), window/level contrast, colormap (Grayscale, Bone, Viridis, Inferno) and a horizontal-flip toggle.
+* **Export tab:** renders every plane with the current settings, streaming frames from `Projector.project_iter()` into `StreamingVideoWriter`, then offers a download button. The video uses the `mp4v` codec (same as the CLI). VLC or QuickTime play it; some browsers cannot play it inline.
+* **Benchmarks tab:** runs the backend comparison on the loaded dataset and shows FPS and speedup charts, the results table and the nearest-vs-trilinear comparison.
+
+### Benchmark script (`benchmark.py`)
+```bash
+python3 benchmark.py <file.nrrd> <file.csv> [--repeats N] [--device auto|gpu|cpu|mps|cuda]
+                     [--png out.png] [--frame K] [--no-flip] [--batch-samples N]
+
+# example
+python3 benchmark.py data/onion.nrrd data/onion.csv --repeats 5
+```
+Prints FPS, total render time, speedup over Numba and pixel agreement with the Numba output for each backend. It also saves a nearest-vs-trilinear PNG to `benchmark_results/<dataset>_nearest_vs_trilinear.png`.
+
+## Benchmark Results
+
+**Hardware:** Apple M4 (10-core CPU), 16 GB RAM, macOS 26.7 · Python 3.9.6, PyTorch 2.8.0 (MPS), Numba CPU.
+**Method:** `python3 benchmark.py <nrrd> <csv> --repeats 5`. Median of 5 runs; warm-up (JIT compilation, GPU start-up) excluded. Timings include copying every frame back to the CPU, as video export requires.
+
+### Frames per second by backend
+
+| Dataset | Volume | Planes | Numba CPU | GPU nearest per-frame | GPU nearest batched | GPU trilinear per-frame | GPU trilinear batched |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Onion | 256×256×130 uint8 | 120 | **6,486** | 602 | 1,972 | 452 | 944 |
+| Swiss Roll | 256×256×130 uint32 | 120 | **6,434** | 621 | 1,963 | 422 | 948 |
+| Biscuit Cake | 256×256×130 uint16 | 120 | **7,019** | 611 | 2,060 | 456 | 895 |
+| MR Head | 256×256×130 int16 | 280 | **7,138** | 632 | 2,119 | 444 | 907 |
+| Croissant | 500×500×500 uint8 | 100 | **2,390** | 333 | 382 | 187 | 190 |
+
+GPU nearest matches the Numba output on 100% of pixels for the 256×256×130 volumes in uint8/uint16/uint32, and ≥ 99.996% on MR Head and Croissant (MPS float32, see above). Trilinear is meant to differ: it interpolates instead of picking the nearest voxel.
+
+### Effect of batching (Onion, MPS)
+
+| GPU engine version | Nearest FPS | Trilinear FPS |
+| :--- | ---: | ---: |
+| v1: one plane per call, CPU–GPU sync inside each frame | 224 | 165 |
+| v2 per-frame: one plane per call, no syncs inside the frame | 602 | 452 |
+| v2 batched: `project_batch()`, many planes per GPU pass | **1,972** | **944** |
+| Gain, v1 → v2 batched | **8.8×** | **5.7×** |
+
+### Reading the results
+* **Performance requirement met by every backend.** On the 500³ Croissant volume, Numba runs at 2,390 FPS (required: 30, expected: 100). The slowest GPU mode, trilinear at 190 FPS, also exceeds 100.
+* **Numba CPU is the fastest backend on this machine.** A 256×256 frame takes about 0.15 ms in the parallel Numba kernel. PyTorch runs each step as a separate pass over millions of samples, and that overhead dominates at these frame sizes. The GPU engine is worth using mainly for **trilinear interpolation**, which the Numba kernel does not provide.
+* **Batching** removes per-frame GPU sync and transfer costs: about 3.3× for nearest and 2× for trilinear on the 256×256×130 datasets. On Croissant the gain is small: frames are large, so each pass is already efficient, and the volume exceeds 2²⁴ voxels, which forces slower 64-bit indexing on MPS.
+
+### Nearest neighbour vs. trilinear
+Top: full slice with the zoom region outlined. Bottom: 8× zoom on the region with the strongest edges. Nearest neighbour shows stair-stepped edges; trilinear gives smooth gradients.
+
+**Onion**
+
+![Onion: nearest neighbour vs. trilinear](benchmark_results/onion_nearest_vs_trilinear.png)
+
+**Swiss Roll**
+
+![Swiss Roll: nearest neighbour vs. trilinear](benchmark_results/swiss_roll_nearest_vs_trilinear.png)
+
+## Testing
 
 ```bash
-python3 Ex0.py <data/path_to_input.nrrd> <data/path_to_input.csv> <path_to_output.mp4>
+python3 -m pytest -v      # 237 tests
 ```
-### 7. Build the Executable (Optional)
-**What this does:** Uses PyInstaller via the `build_project.py` script to bundle the Python code and all of its dependencies into a single, standalone binary application. This allows the program to be run on machines that do not have Python installed.
 
-```bash
-pip install pyinstaller
-python3 build_project.py
+| File | Tests | Covers |
+| :--- | ---: | :--- |
+| `tests/test_ex0.py` | 9 | Original v1 checks (geometry, normalisation, kernel). Self-contained: it carries its own copy of the v1 code. |
+| `tests/test_ex0_generalized.py` | 124 | Regression tests through the `Ex0` public API: normalisation, CSV parsing, kernel edge cases, CLI arguments, missing files. |
+| `tests/test_phase1_refactor.py` | 8 | `Ex0` re-exports, `bool` geometry results, streaming writer flip, skipping invalid planes. |
+| `tests/test_gpu_parity.py` | 69 | Device selection; nearest-neighbour parity with Numba (hand-made, random and real-data planes, `.5` ties); trilinear exactness on a linear volume; zeros outside the volume; `grid_sample` vs. 8-corner gather; batching order, chunking and fallbacks. |
+| `tests/test_benchmark.py` | 4 | Benchmark table, PNG output, error handling, edge-crop selection. |
+| `tests/test_viewer.py` | 17 | Window/level, colormaps, 3D scene, upload loading, MP4 export (decoded to check frame count, colour and flip). |
+| `tests/test_app.py` | 6 | Headless Streamlit runs (`AppTest`): startup, every control, dataset switching, export, benchmark tab, upload mode. |
 
-```
+GPU tests run on the PyTorch CPU device and on every GPU found (`mps` / `cuda`). Tests that need the sample data are skipped if `data/` is missing.
+
 ## Dataset Overview
 
 This repository contains various 3D volumetric datasets (stored in NRRD format). Below is an overview of the available volumes, demonstrating axial, coronal, sagittal, and oblique slices.
 
-## Available Volumes
-
 ### 1. Biscuit Cake
 <img width="1760" height="506" alt="biscuit_cake" src="https://github.com/user-attachments/assets/db6d4822-0951-46d1-9078-08ab6acaf1ab" />
 
-* **File:** `biscuit_cake.nrrd`
+* **File:** `biscuit_cake.nrrd` (planes: `biscuit_cake.csv`, 120)
 * **Dimensions:** 256 x 256 x 130
 * **Voxel Size:** 1 x 1 x 1.3 mm
 * **Type:** uint16
@@ -85,17 +222,17 @@ This repository contains various 3D volumetric datasets (stored in NRRD format).
 ### 2. Swiss Roll
 <img width="1760" height="506" alt="swiss_roll" src="https://github.com/user-attachments/assets/4d779254-db09-4fae-aeb2-919ed991d8f8" />
 
-* **File:** `swiss_roll.nrrd`
+* **File:** `swiss_roll.nrrd` (planes: `swiss_roll.csv`, 120)
 * **Dimensions:** 256 x 256 x 130
 * **Voxel Size:** 1.1 x 1.1 x 1.43 mm
-* **Type:** unit32
+* **Type:** uint32
 
 ---
 
 ### 3. Onion
 <img width="1760" height="506" alt="onion" src="https://github.com/user-attachments/assets/c2422155-1c79-470f-aa42-7bc5d52cf850" />
 
-* **File:** `onion.nrrd`
+* **File:** `onion.nrrd` (planes: `onion.csv`, 120)
 * **Dimensions:** 256 x 256 x 130
 * **Voxel Size:** 0.55 x 0.55 x 0.715 mm
 * **Type:** uint8
@@ -105,8 +242,7 @@ This repository contains various 3D volumetric datasets (stored in NRRD format).
 ### 4. Croissant
 <img width="1760" height="506" alt="croissant" src="https://github.com/user-attachments/assets/08b385c4-4884-4404-aa80-3c9c6d57a0a0" />
 
-
-* **File:** `croissant.nrrd`
+* **File:** `croissant.nrrd` (planes: `croissant.csv`, 100)
 * **Dimensions:** 500 x 500 x 500
 * **Voxel Size:** 0.37 x 0.37 x 0.37 mm
 * **Type:** uint8
@@ -116,36 +252,33 @@ This repository contains various 3D volumetric datasets (stored in NRRD format).
 ### 5. MR Head
 <img width="1760" height="506" alt="MRHead_1" src="https://github.com/user-attachments/assets/a55cd669-ba34-4523-826f-7156f7421127" />
 
-* **File:** `MRHead_1.nrrd`
+* **File:** `MRHead_1.nrrd` (planes: `head.csv`, 280)
 * **Dimensions:** 256 x 256 x 130
 * **Voxel Size:** 1 x 1 x 1.3 mm
-* **Type:** unit16
+* **Type:** int16
 
-## Documentation
-* [Software Requirements Specification (SRS)](SRS.md) - Detailed functional and non-functional requirements, use cases, and system architecture.
+Additional plane files: `edge_cases.csv` (14 planes, 7 deliberately invalid) and `lecturer_example.csv` (4 planes, 2 invalid).
 
-## Experimental Results
-The projection algorithm was benchmarked on an Apple Silicon M4 MacBook Pro across 5 different volumetric datasets. The application easily exceeded the required 30 FPS minimum (NFR-01) and the 100 FPS target (NFR-02) for the 500x500x500 matrix constraint.
+## Original CLI Results (v1)
+The first version (single-file `Ex0.py`) was benchmarked on an Apple Silicon M4 MacBook Pro across the 5 datasets. It exceeded the required 30 FPS minimum (NFR-01) and the 100 FPS target (NFR-02) for the 500x500x500 matrix.
 
 | Scan Name | Dimensions | Frames Generated | Performance (FPS) | Output File |
 | :--- | :--- | :--- | :--- | :--- |
-| Croissant | 500 x 500 x 500 | 150 | 1967.35 FPS |  https://github.com/user-attachments/assets/2ad93e57-3d53-4481-b7b1-e0db636fa8b2 |
-| MR Head | 256 x 256 x 130 | 130 | 5691.36 FPS |https://github.com/userattachments/assets/20653681-83bb-41d2-9af9-b12730b9d910|
-| Onion | 256 x 256 x 130 | 130 | 5541.21 FPS | https://github.com/user-attachments/assets/fba44435-9410-45bd-9a2b-74d3e5d25dec|
-| Swiss Roll | 256 x 256 x 130 | 130 | 5511.77 FPS | https://github.com/user-attachments/assets/27b450ff-a889-49b1-89b6-ebdd24ced08f|
-| Biscuit Cake | 256 x 256 x 130 | 130 | 5606.46 FPS | https://github.com/user-attachments/assets/335ec5ae-e305-4460-b2ee-729ffb46252f|
+| Croissant | 500 x 500 x 500 | 150 | 1967.35 FPS | https://github.com/user-attachments/assets/2ad93e57-3d53-4481-b7b1-e0db636fa8b2 |
+| MR Head | 256 x 256 x 130 | 130 | 5691.36 FPS | https://github.com/user-attachments/assets/20653681-83bb-41d2-9af9-b12730b9d910 |
+| Onion | 256 x 256 x 130 | 130 | 5541.21 FPS | https://github.com/user-attachments/assets/fba44435-9410-45bd-9a2b-74d3e5d25dec |
+| Swiss Roll | 256 x 256 x 130 | 130 | 5511.77 FPS | https://github.com/user-attachments/assets/27b450ff-a889-49b1-89b6-ebdd24ced08f |
+| Biscuit Cake | 256 x 256 x 130 | 130 | 5606.46 FPS | https://github.com/user-attachments/assets/335ec5ae-e305-4460-b2ee-729ffb46252f |
 
-## Testing (`test_ex0.py`)
+These v1 videos were not mirror-corrected. v2 flips frames horizontally by default (`--no-flip` restores the old orientation).
 
-Run the full suite of 9 automated unit and integration tests with:
-`python3 -m pytest -v`
+## Known Issues
+See [ISSUES](ISSUES) for the full list. Status in v2:
+* **ISU-2 (geometry validation):** planes are now validated and invalid ones skipped. Degenerate (zero-area) and non-coplanar shapes are not checked yet.
+* **ISU-6 (video writer init):** the writer is checked before any frame is written, and the run exits with an error if it cannot open.
+* **Half-pixel gaps:** when a row's horizontal offset is exactly `.5`, the kernel rounds two neighbouring samples into the same column and leaves the next one black. This affects 60 of the 280 MR Head planes. The GPU engine reproduces it on purpose to stay identical to Numba.
+* ISU-1, ISU-3, ISU-4 and ISU-5 are unchanged.
 
-* **3-Point Plane Parsing:** Verifies isosceles triangle CSV rows (9 values) map correctly to 3D coordinate vectors.
-* **4-Point Plane Parsing:** Verifies isosceles trapezoid CSV rows (12 values) map correctly to 3D coordinate vectors.
-* **NRRD Volume Loading:** Validates that 3D `.nrrd` matrices load into memory with their original dimensions preserved.
-* **Core Projection Algorithm:** Tests 2D slice extraction and guarantees out-of-bounds coordinates safely render as black pixels.
-* **CLI Argument Validation:** Confirms `Ex0.py` enforces the 3-argument CLI format and safely exits if arguments are missing.
-* **Missing File Handling:** Verifies graceful error handling and safe exits when input `.nrrd` or `.csv` files do not exist.
-* **CSV Format & Comments:** Ensures rows with a leading point-count column (`3` or `4`) and `#` comments are parsed properly.
-* **Empty CSV Edge Case:** Verifies that CSV files with no coordinate data return an empty list safely instead of crashing.
-* **End-to-End MP4 Generation:** Runs the complete CLI pipeline on a synthetic volume to prove OpenCV generates a valid `.mp4` video.
+## Documentation
+* [Software Requirements Specification (SRS)](SRS.md) - Detailed functional and non-functional requirements, use cases, and system architecture.
+* [CLAUDE.md](CLAUDE.md) - Project rules and the phased v2 roadmap.
