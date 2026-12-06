@@ -9,9 +9,10 @@ import numpy as np
 
 
 class StreamingVideoWriter:
-    """Context manager that writes grayscale frames straight to an MP4 file.
+    """Context manager that writes frames straight to an MP4 file.
 
-    Frames whose size differs from ``frame_size`` are resized with
+    Frames may be grayscale ``(H, W)`` or BGR colour ``(H, W, 3)`` (e.g. after
+    a colormap).  Frames whose size differs from ``frame_size`` are resized with
     nearest-neighbour interpolation.  When ``flip`` is True (the default) each
     frame is mirrored horizontally with ``cv2.flip(frame, 1)`` so the output
     video is not mirrored.
@@ -38,7 +39,9 @@ class StreamingVideoWriter:
             frame = cv2.resize(frame, (self.frame_w, self.frame_h), interpolation=cv2.INTER_NEAREST)
         if self.flip:
             frame = cv2.flip(frame, 1)
-        self._writer.write(cv2.cvtColor(frame, cv2.COLOR_GRAY2BGR))
+        if frame.ndim == 2:
+            frame = cv2.cvtColor(frame, cv2.COLOR_GRAY2BGR)
+        self._writer.write(np.ascontiguousarray(frame))
         self.frames_written += 1
 
     def release(self):
