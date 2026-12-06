@@ -1,6 +1,8 @@
 # I2SE_Exe1
 Algorithm: Implementing a plane projection of 3D volume
 
+> 📘 **Engineering retrospective:** [PROJECT_SUMMARY.md](PROJECT_SUMMARY.md) walks through every phase of the v2 upgrade: what was built, what went wrong, and what was learned.
+
 ## Overview
 This repository implements a 3D-to-2D projection algorithm. It reads a 3D raster matrix from an `.nrrd` file, processes a series of cutting planes defined in a `.csv` file, and outputs the sequence of 2D projections as an `.mp4` video.
 
@@ -11,6 +13,12 @@ Version 2 restructures the original single-file CLI into a modular package and a
 * **An interactive Streamlit web UI** with a synced 3D/2D view, display controls, streaming MP4 export and a benchmarks tab.
 
 The original command `python3 Ex0.py <file.nrrd> <file.csv> <file.mp4>` still works unchanged.
+
+> [!IMPORTANT]
+> **Key engineering insight: Phase 3.5, batched GPU projection.**
+> Putting the projection on the GPU did not make it faster by itself. The first benchmark (Phase 3) showed the PyTorch engine on Apple MPS running at **224 FPS against 7,009 FPS for Numba CPU, about 30× slower**. Profiling showed GPU compute was not the bottleneck. Each 255×255 slice launched about 40 small GPU operations and made the CPU wait on the GPU several times (~0.7 ms per wait). That raised the cost to ~4.5 ms per frame, against 0.14 ms for Numba.
+>
+> Phase 3.5 changed the engine to project **many planes per GPU pass** (`project_batch()` / `project_iter()`), with no syncs inside a pass and one copy back to the CPU. This gave a **6–10× speedup on MPS**. In the Phase 3.5 run, nearest rose from 224 to 2,233 FPS (10.0×) and trilinear from 165 to **1,048 FPS (6.3×)**. A later re-run, shown in [Effect of batching](#effect-of-batching-onion-mps), measured 8.8× and 5.7× (944 FPS trilinear). Trilinear interpolation, which the Numba kernel does not offer, now runs at about 1,000 FPS. Numba CPU is still the fastest for nearest-neighbour on this hardware. See [Benchmark Results](#benchmark-results) for all numbers and [PROJECT_SUMMARY.md](PROJECT_SUMMARY.md#the-big-engineering-insight-phase-35-why-just-put-it-on-the-gpu-isnt-enough) for the full diagnosis.
 
 ## Problem Statement
 Given a 3D raster data matrix (M), and a plane (p). Compute the 2D matrix (image) of the projection of p in V.
@@ -30,6 +38,8 @@ Out-of-bounds sampling: If a calculated point on the plane falls outside the bou
   (On an M2 Mac 2013).
 
 ## Architecture
+
+For the reasoning behind this design and how it developed phase by phase, see [PROJECT_SUMMARY.md](PROJECT_SUMMARY.md#complete-phase-by-phase-breakdown).
 
 ```text
 I2SE_Ex1/
@@ -280,5 +290,6 @@ See [ISSUES](ISSUES) for the full list. Status in v2:
 * ISU-1, ISU-3, ISU-4 and ISU-5 are unchanged.
 
 ## Documentation
+* [Project Summary & Engineering Retrospective](PROJECT_SUMMARY.md) - Phase-by-phase account of the v2 upgrade, including the Phase 3.5 GPU batching analysis.
 * [Software Requirements Specification (SRS)](SRS.md) - Detailed functional and non-functional requirements, use cases, and system architecture.
 * [CLAUDE.md](CLAUDE.md) - Project rules and the phased v2 roadmap.
