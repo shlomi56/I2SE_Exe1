@@ -55,18 +55,18 @@ I2SE_Ex1/
 │   ├── pipeline.py        # run_pipeline(): NRRD + CSV -> validated planes -> MP4
 │   ├── video.py           # StreamingVideoWriter: frames go straight to disk, flipped by default
 │   └── viewer.py          # UI helpers: window/level, colormaps, 3D scene, MP4 export
-├── tests/                 # pytest suite (237 tests)
+├── tests/                 # pytest suite (269 tests)
 ├── benchmark_results/     # nearest-vs-trilinear comparison images
 └── data/                  # sample volumes (.nrrd) and cutting planes (.csv)
 ```
 
 | Module | Responsibility |
 | :--- | :--- |
-| `src/io_utils.py` | Reads 3- and 4-point CSV rows (with optional leading point count, `#` comments and headers). Loads NRRD files and scales any integer or float type to `uint8`. |
-| `src/geometry.py` | Validates a plane: both legs equal (`\|a1-b\| = \|a2-c\|`) and top edge no longer than the base. Invalid planes are skipped with a warning. |
+| `src/io_utils.py` | Reads 3- and 4-point CSV rows (with optional leading point count, `#` comments and headers). Rows it cannot read (for example 5 points, mismatched columns, non-numeric or `inf` values) are never dropped silently: each is warned about and recorded with its line number and reason. Loads NRRD files and scales any integer or float type to `uint8`. |
+| `src/geometry.py` | Validates a plane: both legs equal (`\|a1-b\| = \|a2-c\|`, so a 3-point triangle must be isosceles) and top edge no longer than the base. Returns the reason when a plane is invalid. |
 | `src/projection_cpu.py` | The original Numba kernel: nearest-neighbour sampling, parallel over output rows, 0 outside the volume. |
 | `src/projection_gpu.py` | `Projector` / `TorchProjector`: one API for all backends. `auto` picks `mps` → `cuda` → `cpu`. `project_batch()` / `project_iter()` render many planes per device pass with one copy back to the CPU. |
-| `src/pipeline.py` | CLI pipeline: validate inputs, skip invalid planes, project, stream to MP4. |
+| `src/pipeline.py` | `load_valid_planes()`: one loading step that returns the valid planes plus every skipped row (unreadable or invalid geometry), used by the CLI and the UI. CLI pipeline: load, project, stream to MP4. |
 | `src/video.py` | `StreamingVideoWriter`: writes each frame as it is produced (memory does not grow with frame count). Accepts grayscale or colour frames and applies `cv2.flip(frame, 1)` by default so videos are not mirrored. |
 | `src/viewer.py` | Streamlit-independent UI logic, so it can be unit tested. |
 
@@ -125,7 +125,13 @@ python3 Ex0.py <file.nrrd> <file.csv> <file.mp4> [--no-flip]
 # example
 python3 Ex0.py data/onion.nrrd data/onion.csv onion.mp4
 ```
-Invalid planes are skipped with a warning, and the run exits with code 1 if none are left. The reported FPS covers projection only, not video encoding. `--no-flip` turns off the horizontal flip.
+Rows that cannot be rendered are never dropped silently. Each one prints a warning with its CSV line number and the reason, and the summary line counts them:
+```text
+Warning: CSV line 2 skipped: expected 3 or 4 points (9 or 12 coordinates), got 5 points (15 coordinates)
+Warning: CSV line 3 skipped: invalid geometry: triangle is not isosceles: legs |a-b| = 108.167 and |a-c| = 94.868 differ
+Loaded 2 cutting planes from 'planes.csv' (2 CSV row(s) skipped: 1 unreadable, 1 with invalid geometry).
+```
+The run exits with code 1 if no valid plane is left. The reported FPS covers projection only, not video encoding. `--no-flip` turns off the horizontal flip.
 
 Existing imports keep working:
 ```python
@@ -140,6 +146,7 @@ streamlit run app.py
 Then open http://localhost:8501.
 
 * **Data:** quick-load any sample from `data/` (the matching CSV is selected automatically), or upload your own `.nrrd` and `.csv`. Volumes, planes and projectors are cached with `st.cache_resource`.
+* **Skipped-row banner:** if any CSV row is unreadable or geometrically invalid, a warning banner shows the count and a table of line numbers and reasons. Those rows are not rendered.
 * **Viewer tab:** a 3D Plotly view of the volume bounding box, the plane trajectory and the active cutting plane (corners labelled), next to the projected 2D slice.
 * **Sidebar controls:** slice scrubber, backend (`auto` / `cpu` / `gpu`), interpolation (`nearest` / `trilinear`), window/level contrast, colormap (Grayscale, Bone, Viridis, Inferno) and a horizontal-flip toggle.
 * **Export tab:** renders every plane with the current settings, streaming frames from `Projector.project_iter()` into `StreamingVideoWriter`, then offers a download button. The video uses the `mp4v` codec (same as the CLI). VLC or QuickTime play it; some browsers cannot play it inline.
@@ -200,7 +207,7 @@ Top: full slice with the zoom region outlined. Bottom: 8× zoom on the region wi
 ## Testing
 
 ```bash
-python3 -m pytest -v      # 237 tests
+python3 -m pytest -v      # 269 tests
 ```
 
 | File | Tests | Covers |
@@ -208,10 +215,11 @@ python3 -m pytest -v      # 237 tests
 | `tests/test_ex0.py` | 9 | Original v1 checks (geometry, normalisation, kernel). Self-contained: it carries its own copy of the v1 code. |
 | `tests/test_ex0_generalized.py` | 124 | Regression tests through the `Ex0` public API: normalisation, CSV parsing, kernel edge cases, CLI arguments, missing files. |
 | `tests/test_phase1_refactor.py` | 8 | `Ex0` re-exports, `bool` geometry results, streaming writer flip, skipping invalid planes. |
+| `tests/test_validation_reporting.py` | 31 | Non-isosceles triangles rejected by the validator and never rendered by the pipeline or CLI; 5-point rows and other unreadable rows (mismatched columns, non-numeric, `inf`/`nan`) warned about with line number and reason and reported by the CLI and UI. |
 | `tests/test_gpu_parity.py` | 69 | Device selection; nearest-neighbour parity with Numba (hand-made, random and real-data planes, `.5` ties); trilinear exactness on a linear volume; zeros outside the volume; `grid_sample` vs. 8-corner gather; batching order, chunking and fallbacks. |
 | `tests/test_benchmark.py` | 4 | Benchmark table, PNG output, error handling, edge-crop selection. |
 | `tests/test_viewer.py` | 17 | Window/level, colormaps, 3D scene, upload loading, MP4 export (decoded to check frame count, colour and flip). |
-| `tests/test_app.py` | 6 | Headless Streamlit runs (`AppTest`): startup, every control, dataset switching, export, benchmark tab, upload mode. |
+| `tests/test_app.py` | 7 | Headless Streamlit runs (`AppTest`): startup, every control, dataset switching, export, benchmark tab, upload mode, skipped-row banner. |
 
 GPU tests run on the PyTorch CPU device and on every GPU found (`mps` / `cuda`). Tests that need the sample data are skipped if `data/` is missing.
 
@@ -284,12 +292,13 @@ These v1 videos were not mirror-corrected. v2 flips frames horizontally by defau
 
 ## Known Issues
 See [ISSUES](ISSUES) for the full list. Status in v2:
-* **ISU-2 (geometry validation):** planes are now validated and invalid ones skipped. Degenerate (zero-area) and non-coplanar shapes are not checked yet.
+* **ISU-2 (geometry validation):** planes are now validated; invalid ones (including non-isosceles triangles) are reported with line number and reason and never rendered. Degenerate (zero-area) and non-coplanar shapes are not checked yet.
 * **ISU-6 (video writer init):** the writer is checked before any frame is written, and the run exits with an error if it cannot open.
 * **Half-pixel gaps:** when a row's horizontal offset is exactly `.5`, the kernel rounds two neighbouring samples into the same column and leaves the next one black. This affects 60 of the 280 MR Head planes. The GPU engine reproduces it on purpose to stay identical to Numba.
 * ISU-1, ISU-3, ISU-4 and ISU-5 are unchanged.
 
 ## Documentation
 * [Project Summary & Engineering Retrospective](PROJECT_SUMMARY.md) - Phase-by-phase account of the v2 upgrade, including the Phase 3.5 GPU batching analysis.
-* [Software Requirements Specification (SRS)](SRS.md) - Detailed functional and non-functional requirements, use cases, and system architecture.
+* [Software Requirements Specification (SRS)](SRS.md) - What v2 must do: functional and non-functional requirements (validation rules, GPU engine, trilinear interpolation, streaming export, web UI), use cases and a traceability table.
+* [Software Design Document (SDD)](SDD.md) - How v2 is built: modular architecture (`src/`), data flow, the validation pipeline, the GPU batching design (Phase 3.5), error handling and testing strategy.
 * [CLAUDE.md](CLAUDE.md) - Project rules and the phased v2 roadmap.

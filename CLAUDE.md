@@ -13,7 +13,6 @@ We are upgrading this project on branch `feature/v2-gpu-ui` (developing on macOS
 3. **Test Gate:** Always run `python3 -m pytest -v` inside `.venv` after making changes. Every phase must end with 100% passing tests.
 4. **Git Hygiene:** Never stage or commit `.nrrd`, `.mp4`, `data/`, or `.venv/` files. (Note: the sample `data/` files predate this rule and are already tracked; do not add new ones.)
 5. **One Phase at a Time:** Only implement the phase explicitly requested by the user. Do not jump ahead to later phases.
-6. **Do not run `build_project.py`:** despite its name it is a scaffold generator that overwrites `Ex0.py`, `README.md`, `SRS.md`, `requirements.txt` and writes a root `test_ex0.py` with the v1 versions.
 
 ---
 
@@ -25,15 +24,18 @@ I2SE_Ex1/
 ├── benchmark.py                # CLI benchmark: Numba CPU vs. PyTorch GPU per-frame/batched (FPS & quality)
 ├── requirements.txt            # Project dependencies
 ├── README.md                   # Documentation, setup, screenshots, benchmark results
+├── SRS.md                      # Software Requirements Specification (v2)
+├── SDD.md                      # Software Design Document (v2 architecture, validation pipeline, GPU batching)
+├── PROJECT_SUMMARY.md          # Engineering retrospective
 ├── CLAUDE.md                   # This file
 ├── benchmark_results/          # Committed nearest-vs-trilinear comparison PNGs (used by README)
 ├── src/
 │   ├── __init__.py
-│   ├── io_utils.py             # parse_csv_planes(), normalize_volume_to_uint8(), load_nrrd_volume()
-│   ├── geometry.py             # validate_plane_geometry() (returns native Python bool)
+│   ├── io_utils.py             # parse_csv_planes(), parse_csv_planes_detailed() (records skipped rows), normalize_volume_to_uint8(), load_nrrd_volume()
+│   ├── geometry.py             # validate_plane_geometry() (native bool), plane_geometry_error() (reason)
 │   ├── projection_cpu.py       # Numba project_plane_kernel() (CPU reference)
 │   ├── projection_gpu.py       # PyTorch engine (mps / cuda / cpu, nearest & trilinear, batched project_iter/project_batch)
-│   ├── pipeline.py             # run_pipeline(), filter_valid_planes() (used by Ex0.py CLI)
+│   ├── pipeline.py             # load_valid_planes() -> PlaneReport, run_pipeline(), filter_valid_planes()
 │   ├── video.py                # StreamingVideoWriter (constant memory, gray or BGR frames, cv2.flip)
 │   └── viewer.py               # Streamlit-independent UI helpers (window/level, colormaps, 3D scene, export_mp4)
 └── tests/
@@ -41,6 +43,7 @@ I2SE_Ex1/
     ├── test_ex0.py             # original v1 tests (self-contained copy of v1 code)
     ├── test_ex0_generalized.py
     ├── test_phase1_refactor.py
+    ├── test_validation_reporting.py  # non-isosceles triangles rejected; 5-point/unreadable rows reported
     ├── test_gpu_parity.py      # CPU vs. GPU parity, trilinear accuracy, batching
     ├── test_benchmark.py
     ├── test_viewer.py

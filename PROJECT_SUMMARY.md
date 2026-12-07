@@ -1,7 +1,7 @@
 # `I2SE_Ex1` v2 — Project Summary & Engineering Retrospective
 
 ## Executive Summary
-Over five structured phases—plus a critical mid-project optimization (**Phase 3.5**)—we transformed a single-file medical image slicing script (`Ex0.py`) into a modular, cross-platform, GPU-accelerated 3D volume slicing platform with an interactive web UI and **237 passing automated tests**.
+Over five structured phases—plus a critical mid-project optimization (**Phase 3.5**)—we transformed a single-file medical image slicing script (`Ex0.py`) into a modular, cross-platform, GPU-accelerated 3D volume slicing platform with an interactive web UI and **269 passing automated tests**.
 
 While every phase added major capabilities, the defining engineering lesson of this project came from **Phase 3.5**: proving through empirical benchmarking that naive GPU acceleration can be *slower* than an optimized CPU kernel, diagnosing the exact synchronization bottleneck, and engineering a batched GPU pipeline that delivered up to a **$10\times$ speedup**.
 
@@ -81,11 +81,17 @@ Phase 3.5 turned a simple feature upgrade into a genuine systems-engineering res
 * Rewrote `README.md` with the v2 architecture, setup/usage instructions, 5-dataset benchmark tables, and embedded comparison images.
 * Updated `CLAUDE.md` and `.gitignore` (`*.mp4`, `*.nrrd`), deleted the obsolete v1 `build_project.py` script, and merged `feature/v2-gpu-ui` cleanly into `main`.
 
+### Post-Phase 5: Closing the v1 Grading Remarks (`269 tests`)
+* **Non-isosceles triangles:** confirmed that a 3-point triangle with unequal legs is rejected by `src/geometry.py` and never rendered. Added `plane_geometry_error()` so the warning states the reason and the CSV line number.
+* **Unsupported rows (e.g. 5 points):** `src/io_utils.py` no longer drops any row silently. Rows with an unsupported point count, mismatched columns, a non-numeric value or `inf`/`nan` are warned about and recorded with line number and reason. The CLI prints each one plus a summary count, and the Streamlit UI shows a banner with a table of skipped rows.
+* **Documentation:** rewrote `SRS.md` for the v2 requirements and added `SDD.md` (Software Design Document) covering the modular architecture, data flow, validation pipeline and the Phase 3.5 GPU batching design. Both are linked from `README.md`.
+* Added 32 tests (`tests/test_validation_reporting.py` and a UI banner test), bringing the suite from 237 to 269.
+
 ---
 
 ## Final Project Snapshot
 * **Branch:** `main` (synced with `origin/main`)
-* **Test Suite:** **237 passed, 0 failed** (`python3 -m pytest -v`)
+* **Test Suite:** **269 passed, 0 failed** (`python3 -m pytest -v`)
 * **Entry Points:**
   * CLI: `python3 Ex0.py <file.nrrd> <file.csv> <file.mp4>`
   * Web UI: `streamlit run app.py`

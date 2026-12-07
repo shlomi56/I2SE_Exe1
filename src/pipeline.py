@@ -3,21 +3,72 @@
 import os
 import sys
 import time
+from dataclasses import dataclass, field
 
-from .geometry import validate_plane_geometry
-from .io_utils import load_nrrd_volume, parse_csv_planes
+from .geometry import plane_geometry_error
+from .io_utils import SkippedRow, load_nrrd_volume, parse_csv_planes_detailed
 from .projection_cpu import project_plane_kernel
 from .video import StreamingVideoWriter
+
+
+@dataclass
+class PlaneReport:
+    """Planes that will be rendered, plus every CSV row that will not be and why."""
+
+    planes: list = field(default_factory=list)
+    lines: list = field(default_factory=list)      # CSV line number of each rendered plane
+    skipped: list = field(default_factory=list)    # SkippedRow (kind "format" or "geometry"), by line
+
+    @property
+    def format_skipped(self):
+        return [s for s in self.skipped if s.kind == "format"]
+
+    @property
+    def geometry_skipped(self):
+        return [s for s in self.skipped if s.kind == "geometry"]
+
+    def summary(self):
+        """One-line description of the skipped rows, or '' if there are none."""
+        if not self.skipped:
+            return ""
+        parts = []
+        if self.format_skipped:
+            parts.append(f"{len(self.format_skipped)} unreadable")
+        if self.geometry_skipped:
+            parts.append(f"{len(self.geometry_skipped)} with invalid geometry")
+        return f"{len(self.skipped)} CSV row(s) skipped: " + ", ".join(parts)
+
+
+def load_valid_planes(csv_path):
+    """Parse a planes CSV and keep only valid planes; nothing is dropped silently.
+
+    Returns a :class:`PlaneReport`.  A row is skipped (and recorded with its
+    line number and reason) when it cannot be read as a 3- or 4-point plane, or
+    when the plane fails the geometry check (e.g. a non-isosceles triangle).
+    Emits no output itself; callers decide how to show ``report.skipped``.
+    """
+    parsed = parse_csv_planes_detailed(csv_path, warn=False)
+    report = PlaneReport(skipped=list(parsed.skipped))
+    for plane, line in zip(parsed.planes, parsed.lines):
+        reason = plane_geometry_error(*plane)
+        if reason is None:
+            report.planes.append(plane)
+            report.lines.append(line)
+        else:
+            report.skipped.append(SkippedRow(line, f"invalid geometry: {reason}", kind="geometry"))
+    report.skipped.sort(key=lambda s: s.line)
+    return report
 
 
 def filter_valid_planes(planes):
     """Return only geometrically valid planes, warning about each skipped one."""
     valid = []
     for idx, plane in enumerate(planes):
-        if validate_plane_geometry(*plane):
+        reason = plane_geometry_error(*plane)
+        if reason is None:
             valid.append(plane)
         else:
-            print(f"Warning: Plane {idx + 1} has invalid geometry. Skipping.", file=sys.stderr)
+            print(f"Warning: Plane {idx + 1} has invalid geometry ({reason}). Skipping.", file=sys.stderr)
     return valid
 
 
@@ -33,18 +84,19 @@ def run_pipeline(nrrd_path, csv_path, mp4_path, flip=True):
     volume, raw_volume, _ = load_nrrd_volume(nrrd_path)
     print(f"Volume loaded: shape={volume.shape}, original_dtype={raw_volume.dtype}")
 
-    planes = parse_csv_planes(csv_path)
+    report = load_valid_planes(csv_path)
+    for skipped in report.skipped:  # every skipped row is reported, with line and reason
+        print(f"Warning: {skipped}", file=sys.stderr)
+    planes = report.planes
     if not planes:
-        print("Error: No valid plane coordinates found in the CSV file.", file=sys.stderr)
+        if report.geometry_skipped:
+            print("Error: All cutting planes have invalid geometry.", file=sys.stderr)
+        else:
+            print("Error: No valid plane coordinates found in the CSV file.", file=sys.stderr)
         sys.exit(1)
-    total = len(planes)
-    planes = filter_valid_planes(planes)
-    if not planes:
-        print("Error: All cutting planes have invalid geometry.", file=sys.stderr)
-        sys.exit(1)
-    skipped = total - len(planes)
+    summary = report.summary()
     print(f"Loaded {len(planes)} cutting planes from '{csv_path}'"
-          + (f" ({skipped} invalid skipped)." if skipped else "."))
+          + (f" ({summary})." if summary else "."))
 
     # First projection fixes the output frame size (and warms up the JIT).
     frame_h, frame_w = project_plane_kernel(volume, *planes[0]).shape

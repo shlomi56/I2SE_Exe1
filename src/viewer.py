@@ -13,6 +13,7 @@ import numpy as np
 
 from .geometry import validate_plane_geometry
 from .io_utils import load_nrrd_volume, parse_csv_planes
+from .pipeline import load_valid_planes
 from .video import StreamingVideoWriter
 
 # None = plain grayscale; others are OpenCV colormaps (output is BGR).
@@ -94,6 +95,23 @@ def load_volume_path(path):
 def parse_planes_bytes(data):
     """Parse an uploaded .csv (bytes) into planes."""
     return _with_temp_file(data, ".csv", parse_csv_planes)
+
+
+def load_plane_report(source):
+    """Valid planes plus every skipped CSV row, from a path or uploaded bytes.
+
+    Returns a :class:`src.pipeline.PlaneReport`.
+    """
+    if isinstance(source, (bytes, bytearray)):
+        return _with_temp_file(bytes(source), ".csv", load_valid_planes)
+    return load_valid_planes(str(source))
+
+
+def skipped_rows_table(report):
+    """Rows for a table of skipped CSV lines: line number, kind and reason."""
+    labels = {"format": "Unreadable row", "geometry": "Invalid geometry"}
+    return [{"CSV line": s.line, "Problem": labels.get(s.kind, s.kind),
+             "Reason": s.reason.replace("invalid geometry: ", "", 1)} for s in report.skipped]
 
 
 # ----------------------------------------------------------------------------- 3D scene

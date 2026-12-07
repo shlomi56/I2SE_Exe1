@@ -23,12 +23,11 @@ from src.viewer import (
     export_mp4,
     load_volume_bytes,
     load_volume_path,
-    parse_planes_bytes,
-    split_valid_planes,
+    load_plane_report,
+    skipped_rows_table,
     style_frame,
     upscale_for_display,
 )
-from src.io_utils import parse_csv_planes
 
 ROOT = Path(__file__).resolve().parent
 DATA_DIR = ROOT / "data"
@@ -49,11 +48,8 @@ def load_volume(key, _source):
 
 @st.cache_resource(show_spinner="Parsing cutting planes...")
 def load_planes(key, _source):
-    if isinstance(_source, (bytes, bytearray)):
-        planes = parse_planes_bytes(bytes(_source))
-    else:
-        planes = parse_csv_planes(str(_source))
-    return split_valid_planes(planes)
+    """Valid planes plus every skipped CSV row (``PlaneReport``)."""
+    return load_plane_report(_source)
 
 
 @st.cache_resource(show_spinner="Preparing projection backend...")
@@ -106,9 +102,13 @@ def choose_dataset():
 # ----------------------------------------------------------------------------- sidebar: controls
 def choose_controls(n_planes):
     st.sidebar.header("Slice")
-    if st.session_state.get("slice", 0) > n_planes - 1:  # dataset with fewer planes loaded
+    # Seed/clamp through session state only (no widget default), so loading a
+    # dataset with fewer planes cannot leave the slider out of range.
+    if "slice" not in st.session_state:
+        st.session_state["slice"] = min(n_planes // 2, n_planes - 1)
+    elif st.session_state["slice"] > n_planes - 1:
         st.session_state["slice"] = n_planes - 1
-    index = st.sidebar.slider("Plane", 0, n_planes - 1, min(n_planes // 2, n_planes - 1), key="slice")
+    index = st.sidebar.slider("Plane", 0, n_planes - 1, key="slice") if n_planes > 1 else 0
 
     st.sidebar.header("Rendering")
     gpus = pg.available_gpu_devices()
@@ -260,6 +260,15 @@ def benchmarks_tab(name, volume, planes, ctl):
     st.image(bench["comparison"], width="stretch")
 
 
+def skipped_banner(report):
+    """Warning banner listing every CSV row that is not rendered, with line and reason."""
+    if not report.skipped:
+        return
+    st.warning(f"{report.summary()}. These rows are not rendered.", icon=":material/warning:")
+    with st.expander(f"Show the {len(report.skipped)} skipped row(s)"):
+        st.dataframe(pd.DataFrame(skipped_rows_table(report)), hide_index=True, key="skipped_rows")
+
+
 # ----------------------------------------------------------------------------- main
 def main():
     st.title("Volume Slicer")
@@ -271,10 +280,12 @@ def main():
 
     try:
         volume, raw_dtype = load_volume(volume_key, volume_source)
-        planes, invalid = load_planes(planes_key, planes_source)
+        report = load_planes(planes_key, planes_source)
     except Exception as err:  # bad upload: show it instead of a traceback
         st.error(f"Could not load the dataset: {err}")
         return
+    planes = report.planes
+    skipped_banner(report)
     if not planes:
         st.error("The CSV contains no valid cutting planes.")
         return
@@ -286,7 +297,7 @@ def main():
 
     shape = "×".join(str(s) for s in volume.shape)
     st.caption(f"**{name}** · volume {shape} ({raw_dtype}) · {len(planes)} planes"
-               + (f" · {len(invalid)} invalid plane(s) skipped" if invalid else ""))
+               + (f" · {len(report.skipped)} CSV row(s) skipped" if report.skipped else ""))
 
     view, export, bench = st.tabs(["Viewer", "Export", "Benchmarks"])
     with view:

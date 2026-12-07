@@ -66,7 +66,7 @@ def test_pipeline_skips_invalid_planes(tmp_path, capsys):
     mp4_path = tmp_path / "out.mp4"
     pipeline.run_pipeline(str(nrrd_path), str(csv_path), str(mp4_path))
     captured = capsys.readouterr()
-    assert "Plane 2 has invalid geometry" in captured.err
+    assert "CSV line 2 skipped: invalid geometry" in captured.err
     assert "2 cutting planes" in captured.out
     cap = cv2.VideoCapture(str(mp4_path))
     assert int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) == 2

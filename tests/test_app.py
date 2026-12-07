@@ -86,3 +86,16 @@ def test_upload_mode_prompts_for_files():
         at.radio(key="source").set_value("Upload").run()
     _no_errors(at)
     assert any("Upload a `.nrrd`" in i.value for i in at.info)
+
+
+@needs_samples
+def test_skipped_rows_banner():
+    at = _app()
+    assert not at.warning  # onion.csv: nothing skipped, no banner
+    at.selectbox(key="sample_csv").set_value("edge_cases.csv").run()
+    _no_errors(at)
+    assert len(at.warning) == 1
+    assert "9 CSV row(s) skipped: 3 unreadable, 6 with invalid geometry" in at.warning[0].value
+    table = at.dataframe[0].value
+    assert list(table["CSV line"]) == [13, 29, 31, 35, 37, 39, 43, 45, 47]
+    assert "9 CSV row(s) skipped" in at.caption[0].value
