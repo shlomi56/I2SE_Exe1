@@ -5,6 +5,8 @@ import json
 import struct
 import threading
 import time
+import types
+import urllib.error
 import urllib.request
 
 import cv2
@@ -21,6 +23,7 @@ import websockets  # noqa: E402
 from server import __main__ as cli  # noqa: E402
 from server import network  # noqa: E402
 from server.app import create_app, parse_request, preload, register_samples  # noqa: E402
+from server.metrics import LATENCY_SAMPLES, LoadMonitor  # noqa: E402
 from server.scheduler import RenderScheduler, SliceRequest, encode_jpeg  # noqa: E402
 from src.volume_store import VolumeStore  # noqa: E402
 
@@ -238,11 +241,85 @@ def test_jpeg_is_mirrored_like_the_video_export():
         '{"seq":1,"volume":["v0"],"index":0,"mode":"nearest"}',
         '{"seq":1,"volume":"v0","index":0,"mode":"cubic"}',
         '{"seq":1,"volume":"v0","index":0,"mode":[]}',
+        '{"seq":1,"volume":"v0","index":0,"mode":"nearest","rtt":-1}',
+        '{"seq":1,"volume":"v0","index":0,"mode":"nearest","rtt":"5"}',
+        '{"seq":1,"volume":"v0","index":0,"mode":"nearest","rtt":true}',
+        '{"rtt":NaN}', '{"rtt":1e999}', '{"rtt":null}', '{"rtt":3,"seq":1}',
     ],
 )
 def test_invalid_messages_are_rejected(text):
     with pytest.raises(ValueError):
         parse_request(text, {"v0": PLANES})
+
+
+def test_round_trip_reports_are_optional():
+    request = (1, "v0", 0, "nearest")
+    assert parse_request(_message(*request), {"v0": PLANES}) == (request, None)
+    assert parse_request(json.dumps(dict(json.loads(_message(*request)), rtt=4.5)), {"v0": PLANES}) == (request, 4.5)
+    assert parse_request('{"rtt": 7}', {"v0": PLANES}) == (None, 7)
+
+
+# =========================================================================== load figures
+class _FakeScheduler:
+    def __init__(self):
+        self.lanes = {n: dict(waiting=0, completed=0, failed=0, batches=0, busy_seconds=0.0) for n in ("cpu", "gpu")}
+        self.volumes = {}
+
+    def stats(self):
+        return dict(superseded=0, lanes={n: dict(v) for n, v in self.lanes.items()},
+                    volumes={n: dict(v) for n, v in self.volumes.items()})
+
+
+def test_load_monitor_figures(store, volumes):
+    clock, scheduler, clients = [0.0], _FakeScheduler(), {}
+    monitor = LoadMonitor(scheduler, store, clients, volumes, lambda: "http://10.0.0.7:8000/", clock=lambda: clock[0])
+    clients.update({i: types.SimpleNamespace(volume=v, last_request=t)
+                    for i, (v, t) in enumerate([("v0", 1.5), ("v0", 1.9), ("v1", -5.0), (None, None)])})
+    scheduler.lanes["cpu"].update(completed=300, busy_seconds=0.5)
+    scheduler.lanes["gpu"].update(completed=50, busy_seconds=1.9, waiting=2)
+    scheduler.volumes = {"v0": dict(cpu=300, gpu=0), "v1": dict(cpu=0, gpu=50)}
+    for ms in range(1, 101):
+        monitor.record_round_trip(ms)
+    clock[0] = 2.0
+    first = monitor.sample()
+    assert first["clients"] == dict(connected=4, slicing=2)
+    assert first["lanes"]["cpu"] == dict(rate=150.0, busy=25.0, waiting=0, failed=0)
+    assert first["lanes"]["gpu"] == dict(rate=25.0, busy=95.0, waiting=2, failed=0)
+    assert first["round_trip"] == dict(p50=50.5, p95=95.05, count=100)
+    assert first["server_time"]["p50"] is None
+    assert [(v["id"], v["clients"], v["cpu"], v["gpu"]) for v in first["volumes"]] == [
+        ("v0", 2, 150.0, 0.0), ("v1", 1, 0.0, 25.0), ("v2", 0, 0.0, 0.0), ("v3", 0, 0.0, 0.0)]
+    assert [v["nbytes"] for v in first["volumes"]] == [store.size_of(name) for name in NAMES]
+    assert first["memory"]["used_bytes"] == store.stats()["used_bytes"]
+    assert json.loads(monitor.payload) == first
+
+    for _ in range(LATENCY_SAMPLES):  # idle: rates drop at once, latency after its window
+        clock[0] += 1.0
+        last = monitor.sample()
+    assert last["lanes"]["cpu"]["rate"] == last["lanes"]["gpu"]["busy"] == 0
+    assert last["round_trip"]["p50"] is None and len(last["history"]) == LATENCY_SAMPLES + 1
+
+
+def test_history_is_bounded(store, volumes):
+    monitor = LoadMonitor(_FakeScheduler(), store, {}, volumes, lambda: None)
+    for _ in range(200):
+        snapshot = monitor.sample()
+    assert len(snapshot["history"]) == snapshot["history_length"] == 120
+    assert len(monitor.payload) < 20_000
+
+
+def test_busy_time_includes_the_batch_in_progress(blocked):
+    scheduler, blocker = blocked
+    scheduler.submit(SliceRequest(0, 0, "v0", 0, "nearest", lambda result: None))
+    assert blocker.entered.wait(10)
+    first = scheduler.stats()["lanes"]["cpu"]["busy_seconds"]
+    time.sleep(0.05)
+    assert scheduler.stats()["lanes"]["cpu"]["busy_seconds"] >= first + 0.05
+    blocker.release.set()
+    _wait_for(lambda: scheduler.stats()["volumes"] == {"v0": dict(cpu=1, gpu=0)})
+    done = scheduler.stats()["lanes"]
+    time.sleep(0.02)
+    assert scheduler.stats()["lanes"] == done  # an idle thread is not busy
 
 
 # =========================================================================== live server
@@ -289,6 +366,41 @@ def test_pages(live, monkeypatch):
     join = _get(port, "/join")
     assert f"http://192.168.8.20:{port}/" in join and "127.0.0.1" not in join
     assert "<svg" in join and "viewBox=" in join  # without a viewBox the page crops the code instead of scaling it
+
+
+def test_dashboard_page_works_offline(live, monkeypatch):
+    port, _ = live
+    page = _get(port, "/dashboard")
+    outside = page.replace("http:\\/\\/", "")  # a regular expression, not an address
+    assert not any(token in outside for token in ("http://", "https://", "src=\"//", "@import", "<script src"))
+    assert 'href="/join"' in page and "not GPU utilization" in page
+    monkeypatch.setattr(network, "lan_addresses", lambda: ["192.168.8.20"])
+    assert "viewBox=" in _get(port, "/qr.svg")
+    monkeypatch.setattr(network, "lan_addresses", lambda: [])
+    with pytest.raises(urllib.error.HTTPError, match="503"):
+        _get(port, "/qr.svg")
+
+
+def test_dashboard_data_follows_the_clients(live):
+    port, _ = live
+
+    async def scenario():
+        async with _connect(port) as ws:
+            await ws.recv()
+            await ws.send(json.dumps(dict(json.loads(_message(0, "v2", 1)), rtt=12.5)))
+            await asyncio.wait_for(ws.recv(), 10)
+            await ws.send('{"rtt": 13.5}')
+            for _ in range(60):
+                data = json.loads(await asyncio.get_running_loop().run_in_executor(None, _get, port, "/dashboard/data"))
+                if data.get("round_trip", {}).get("count") == 2 and data["server_time"]["count"]:
+                    return data
+                await asyncio.sleep(0.1)
+            raise AssertionError(data)
+
+    data = asyncio.run(scenario())
+    assert data["round_trip"]["p50"] == 13.0 and data["clients"]["connected"] == 1
+    assert {v["id"]: v["clients"] for v in data["volumes"]} == dict(v0=0, v1=0, v2=1, v3=0)
+    assert max(row[0] for row in data["history"]) > 0
 
 
 def test_many_clients_get_their_own_slices(live):

@@ -79,12 +79,12 @@ def main(argv=None):
               "Connect to the demo network, or use --host with this computer's LAN address.", file=sys.stderr)
     else:
         print_qr(url)
-        print(f"Phones:   {url}")
+        print(f"Phones:    {url}")
         others = [a for a in lan_addresses() if a not in url]
         if others and args.host in ("0.0.0.0", ""):
-            print(f"          wrong network? Restart with --host {' or '.join(others)}")
+            print(f"           wrong network? Restart with --host {' or '.join(others)}")
     local = "127.0.0.1" if args.host in ("0.0.0.0", "") else args.host
-    print(f"QR page:  http://{local}:{port}/join\nStop with Ctrl+C.", flush=True)
+    print(f"QR page:   http://{local}:{port}/join\nDashboard: http://{local}:{port}/dashboard\nStop with Ctrl+C.", flush=True)
 
     # JPEGs do not compress further, so per-message deflate would only cost CPU.
     config = uvicorn.Config(create_app(store, volumes, args.host, port, flip=not args.no_flip),

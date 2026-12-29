@@ -80,11 +80,12 @@
 <script>
 "use strict";
 const $ = id => document.getElementById(id);
-const REPLY_TIMEOUT = 2000;
+const REPLY_TIMEOUT = 2000, REPORT_DELAY = 300;
 let ws = null, volumes = [], seq = 0;
 let waiting = null;      // {seq, sent, timer}: at most one request is on its way
 let changed = false;     // the controls moved while waiting
 let latency = null, retry = 500;
+let report = null, reportTimer = 0;   // last measured round trip, for the server's load dashboard
 
 const mode = () => document.querySelector("input[name=mode]:checked").value;
 const prettify = id => id.replace(/_\d+$/, "").replace(/_/g, " ").replace(/^./, c => c.toUpperCase());
@@ -92,6 +93,17 @@ const prettify = id => id.replace(/_\d+$/, "").replace(/_/g, " ").replace(/^./, 
 function badge(text, state) { $("badge").textContent = text; $("badge").className = state || ""; }
 function showPosition() {
   $("position").innerHTML = `Slice ${+$("index").value + 1} <small>of ${+$("index").max + 1}</small>`;
+}
+
+// The round trip travels with the next request, or alone if none follows soon.
+function measured(ms) {
+  if (document.hidden) return;   // a sleeping phone is not a slow network
+  report = Math.round(Math.min(ms, 60000) * 10) / 10;
+  clearTimeout(reportTimer);
+  reportTimer = setTimeout(() => {
+    if (report !== null && ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ rtt: report }));
+    report = null;
+  }, REPORT_DELAY);
 }
 
 // One request at a time: the next one leaves when the image arrives and always
@@ -102,8 +114,10 @@ function request() {
   if (waiting) { changed = true; return; }
   changed = false;
   seq += 1;
-  waiting = { seq, sent: performance.now(), timer: setTimeout(settle, REPLY_TIMEOUT) };
-  ws.send(JSON.stringify({ seq, volume: $("volume").value, index: +$("index").value, mode: mode() }));
+  waiting = { seq, sent: performance.now(), timer: setTimeout(() => { measured(REPLY_TIMEOUT); settle(); }, REPLY_TIMEOUT) };
+  ws.send(JSON.stringify({ seq, volume: $("volume").value, index: +$("index").value, mode: mode(),
+                           ...(report !== null && { rtt: report }) }));
+  report = null;
 }
 function settle() {
   if (waiting) clearTimeout(waiting.timer);
@@ -120,6 +134,7 @@ function onFrame(buffer) {
   $("note").textContent = "";
   if (waiting && reply === waiting.seq) {
     const ms = performance.now() - waiting.sent;
+    measured(ms);
     latency = latency === null ? ms : 0.7 * latency + 0.3 * ms;
     badge(`${latency < 10 ? latency.toFixed(1) : Math.round(latency)} ms`, "live");
     settle();

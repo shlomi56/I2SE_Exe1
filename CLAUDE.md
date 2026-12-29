@@ -46,10 +46,11 @@ I2SE_Ex1/
 │   └── viewer.py               # Streamlit-independent UI helpers (window/level, colormaps, 3D scene, export_mp4)
 ├── server/                     # Multi-client server: python3 -m server [--host H] [--port P]
 │   ├── __main__.py             # CLI: preload data/, print the QR code, run uvicorn
-│   ├── app.py                  # FastAPI app: phone page, /join (QR), /healthz, /ws
+│   ├── app.py                  # FastAPI app: phone page, /join (QR), /dashboard, /healthz, /ws
+│   ├── metrics.py              # LoadMonitor: one load sample per second, shared by all dashboards
 │   ├── scheduler.py            # RenderScheduler: CPU nearest + GPU trilinear threads, newest request wins
 │   ├── network.py              # LAN address detection and QR code
-│   └── static/                 # index.html (phone client), join.html (QR page)
+│   └── static/                 # index.html (phone client), join.html (QR page), dashboard.html
 └── tests/
     ├── conftest.py             # puts the repo root on sys.path
     ├── test_ex0.py             # original v1 tests (self-contained copy of v1 code)
@@ -69,7 +70,7 @@ I2SE_Ex1/
 
 ## Phased Execution Plan
 
-Status: Phases 1–7 (including 3.5) are complete. Next: Phase 8.
+Status: Phases 1–8 (including 3.5) are complete. Next: Phase 9.
 
 ### Phase 1: Modular Refactor (Zero-Regression) — done
 - Split `Ex0.py` into `src/io_utils.py`, `src/geometry.py`, `src/projection_cpu.py`, and `src/video.py`.
@@ -123,7 +124,7 @@ Status: Phases 1–7 (including 3.5) are complete. Next: Phase 8.
 - QR code with the LAN address.
 - **Gate:** several clients view different volumes at the same time; full suite passes.
 
-### Phase 8: Live Load Dashboard
+### Phase 8: Live Load Dashboard — done
 - `/dashboard`: active clients, requests/s, p50/p95 latency, busy % per render thread, memory use, volumes in use. Label busy % as render-thread load, not GPU utilization.
 - **Gate:** numbers agree with a load test.
 

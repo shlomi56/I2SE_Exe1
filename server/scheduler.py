@@ -82,6 +82,8 @@ class RenderScheduler:
         self._cond = threading.Condition()
         self._pending = {lane: OrderedDict() for lane in ("cpu", "gpu")}  # lane -> client_id -> request
         self._stats = {lane: LaneStats() for lane in self._pending}
+        self._busy_since = dict.fromkeys(self._pending)  # start of the batch being rendered, or None
+        self._per_volume = {}  # volume -> lane -> slices completed
         self._superseded = 0
         self._running = False
         self._threads = []
@@ -128,12 +130,16 @@ class RenderScheduler:
                 queue.pop(client_id, None)
 
     def stats(self):
+        """Counters since the start.  ``busy_seconds`` includes the batch being rendered now."""
         with self._cond:
-            return dict(
-                superseded=self._superseded,
-                lanes={lane: dict(waiting=len(self._pending[lane]), **vars(stats))
-                       for lane, stats in self._stats.items()},
-            )
+            now = time.perf_counter()
+            lanes = {lane: dict(waiting=len(self._pending[lane]), **vars(stats))
+                     for lane, stats in self._stats.items()}
+            for lane, since in self._busy_since.items():
+                if since is not None:
+                    lanes[lane]["busy_seconds"] += now - since
+            return dict(superseded=self._superseded, lanes=lanes,
+                        volumes={volume: dict(counts) for volume, counts in self._per_volume.items()})
 
     # ------------------------------------------------------------------ render threads
     def _run(self, lane):
@@ -144,7 +150,7 @@ class RenderScheduler:
                 if not self._running:
                     return
                 _, first = self._pending[lane].popitem(last=False)
-            start = time.perf_counter()
+                start = self._busy_since[lane] = time.perf_counter()
             done, results = [first], []
             try:
                 with self._store.acquire(first.volume) as hot:
@@ -161,7 +167,11 @@ class RenderScheduler:
                 stats = self._stats[lane]
                 stats.batches += 1
                 stats.busy_seconds += time.perf_counter() - start
-                stats.completed += sum(r.error is None for r in results)
+                self._busy_since[lane] = None
+                completed = sum(r.error is None for r in results)
+                stats.completed += completed
+                counts = self._per_volume.setdefault(first.volume, dict.fromkeys(self._pending, 0))
+                counts[lane] += completed
                 stats.failed += sum(r.error is not None for r in results)
             for result in results:
                 try:
