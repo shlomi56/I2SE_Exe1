@@ -6,3 +6,6 @@ __pycache__/
 # Generated media / data (never commit; sample data/ files are already tracked)
 *.mp4
 *.nrrd
+
+# Temporary visual regression failure diffs (NFR-3)
+tests/golden_diffs/
