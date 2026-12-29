@@ -44,11 +44,15 @@ I2SE_Ex1/
 │   ├── pipeline.py             # load_valid_planes() -> PlaneReport, run_pipeline(), filter_valid_planes()
 │   ├── video.py                # StreamingVideoWriter (constant memory, gray or BGR frames, cv2.flip)
 │   └── viewer.py               # Streamlit-independent UI helpers (window/level, colormaps, 3D scene, export_mp4)
+├── docs/capacity/              # CAPACITY.md (report), steps.csv and results.json (raw data)
 ├── server/                     # Multi-client server: python3 -m server [--host H] [--port P]
 │   ├── __main__.py             # CLI: preload data/, print the QR code, run uvicorn
 │   ├── app.py                  # FastAPI app: phone page, /join (QR), /dashboard, /healthz, /ws
 │   ├── metrics.py              # LoadMonitor: one load sample per second, shared by all dashboards
 │   ├── scheduler.py            # RenderScheduler: CPU nearest + GPU trilinear threads, newest request wins
+│   ├── loadgen.py              # simulated phones: python3 -m server.loadgen
+│   ├── capacity.py             # capacity sweep: python3 -m server.capacity
+│   ├── capacity_report.py      # writes docs/capacity/CAPACITY.md from the results
 │   ├── network.py              # LAN address detection and QR code
 │   └── static/                 # index.html (phone client), join.html (QR page), dashboard.html
 └── tests/
@@ -62,6 +66,7 @@ I2SE_Ex1/
     ├── test_volume_store.py    # budget, LRU, pinning, concurrent loads
     ├── test_benchmark.py
     ├── test_viewer.py
+    ├── test_loadgen.py         # load generator, capacity arithmetic and report
     ├── test_server.py          # scheduler, LAN address, live WebSocket clients (skips without server deps)
     └── test_app.py             # headless Streamlit AppTest
 ```
@@ -70,7 +75,7 @@ I2SE_Ex1/
 
 ## Phased Execution Plan
 
-Status: Phases 1–8 (including 3.5) are complete. Next: Phase 9.
+Status: Phases 1–9 (including 3.5) are complete. Next: Phase 10.
 
 ### Phase 1: Modular Refactor (Zero-Regression) — done
 - Split `Ex0.py` into `src/io_utils.py`, `src/geometry.py`, `src/projection_cpu.py`, and `src/video.py`.
@@ -128,8 +133,9 @@ Status: Phases 1–8 (including 3.5) are complete. Next: Phase 9.
 - `/dashboard`: active clients, requests/s, p50/p95 latency, busy % per render thread, memory use, volumes in use. Label busy % as render-thread load, not GPU utilization.
 - **Gate:** numbers agree with a load test.
 
-### Phase 9: Load Generator & Capacity Report
-- One simple command, e.g. `python3 loadtest.py --clients N --fps M`, easy to launch live next to real phones.
+### Phase 9: Load Generator & Capacity Report — done
+- `python3 -m server.loadgen --clients N --fps M [--trilinear-ratio 0.2] [--ramp 20]`, easy to launch live next to real phones.
+- `python3 -m server.capacity` repeats the sweep (about 6 minutes, on an otherwise idle computer) and rewrites `docs/capacity/`.
 - Capacity report: maximum resident volumes and concurrent clients (compute vs. 1 and 10 Gbps), from measured server throughput.
 - **Gate:** measured limits replace the calculated ones.
 

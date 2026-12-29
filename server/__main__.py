@@ -1,6 +1,7 @@
 """Start the multi-client slice server.
 
-    python3 -m server [--host 0.0.0.0] [--port 8000] [--data data] [--budget-gb N] [--no-flip]
+    python3 -m server [--host 0.0.0.0] [--port 8000] [--data data] [--budget-gb N]
+                       [--max-clients N] [--no-flip]
 
 Phones scan the QR code printed here, or shown full screen at /join.
 """
@@ -16,8 +17,8 @@ import uvicorn
 
 from src.volume_store import VolumeStore
 
-from .app import create_app, preload, register_samples
-from .network import join_url, lan_addresses, print_qr
+from .app import MAX_CLIENTS, create_app, preload, register_samples
+from .network import join_url, lan_addresses, print_qr, raise_file_limit
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 
@@ -30,10 +31,13 @@ def parse_args(argv=None):
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--data", default=os.path.join(ROOT, "data"), help="folder with .nrrd and .csv files")
     parser.add_argument("--budget-gb", type=float, help="memory for volumes (default: 8, or half of the RAM)")
+    parser.add_argument("--max-clients", type=int, default=MAX_CLIENTS, help="default: %(default)s")
     parser.add_argument("--no-flip", action="store_true", help="do not mirror slices like the video export")
     args = parser.parse_args(argv)
     if args.budget_gb is not None and args.budget_gb <= 0:
         parser.error("--budget-gb must be positive")
+    if args.max_clients < 1:
+        parser.error("--max-clients must be at least 1")
     return args
 
 
@@ -60,6 +64,7 @@ def main(argv=None):
               file=sys.stderr)
         return 1
     port = sock.getsockname()[1]
+    raise_file_limit(max(4096, args.max_clients + 256))
 
     store = VolumeStore(None if args.budget_gb is None else int(args.budget_gb * 1e9))
     start = time.perf_counter()
@@ -87,7 +92,8 @@ def main(argv=None):
     print(f"QR page:   http://{local}:{port}/join\nDashboard: http://{local}:{port}/dashboard\nStop with Ctrl+C.", flush=True)
 
     # JPEGs do not compress further, so per-message deflate would only cost CPU.
-    config = uvicorn.Config(create_app(store, volumes, args.host, port, flip=not args.no_flip),
+    config = uvicorn.Config(create_app(store, volumes, args.host, port, flip=not args.no_flip,
+                                       max_clients=args.max_clients),
                             log_level="warning", ws_max_size=1024, ws_per_message_deflate=False,
                             timeout_graceful_shutdown=2)
     uvicorn.Server(config).run(sockets=[sock])

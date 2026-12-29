@@ -1,4 +1,4 @@
-"""Find the address phones can reach, and draw it as a QR code."""
+"""Find the address phones can reach, draw it as a QR code, and allow enough connections."""
 
 import io
 import ipaddress
@@ -63,6 +63,19 @@ def qr_svg(url):
     segno.make(url, error="m").save(out, kind="svg", scale=10, border=4, dark="#000", light="#fff", xmldecl=False,
                                      omitsize=True)  # viewBox instead of a fixed size, so that the page can scale it
     return out.getvalue().decode()
+
+
+def raise_file_limit(wanted=4096):
+    """Allow more open connections: macOS terminals start with only 256 files per process."""
+    try:
+        import resource
+    except ImportError:  # Windows has no such limit
+        return
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    if hard != resource.RLIM_INFINITY:
+        wanted = min(wanted, hard)
+    if soft != resource.RLIM_INFINITY and soft < wanted:
+        resource.setrlimit(resource.RLIMIT_NOFILE, (wanted, hard))
 
 
 def print_qr(url):

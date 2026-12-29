@@ -1,6 +1,7 @@
 """Tests for the multi-client server: scheduler, QR address and live WebSockets."""
 
 import asyncio
+import contextlib
 import json
 import struct
 import threading
@@ -323,21 +324,29 @@ def test_busy_time_includes_the_batch_in_progress(blocked):
 
 
 # =========================================================================== live server
-@pytest.fixture(scope="module")
-def live(store, volumes):
+@contextlib.contextmanager
+def serve(store, volumes, **options):
     """A real uvicorn server on a free port."""
     sock = cli.open_socket("127.0.0.1", 0)
     port = sock.getsockname()[1]
-    app = create_app(store, volumes, "0.0.0.0", port)
+    app = create_app(store, volumes, "0.0.0.0", port, **options)
     server = uvicorn.Server(uvicorn.Config(app, log_level="warning", ws_max_size=1024, ws_per_message_deflate=False,
                                            timeout_graceful_shutdown=2))
     thread = threading.Thread(target=server.run, kwargs=dict(sockets=[sock]), daemon=True)
     thread.start()
     _wait_for(lambda: server.started)
-    yield port, app
-    server.should_exit = True
-    thread.join(timeout=10)
+    try:
+        yield port, app
+    finally:
+        server.should_exit = True
+        thread.join(timeout=10)
     assert not thread.is_alive()
+
+
+@pytest.fixture(scope="module")
+def live(store, volumes):
+    with serve(store, volumes) as running:
+        yield running
 
 
 def _get(port, path):
@@ -473,12 +482,8 @@ def test_bad_clients_do_not_disturb_the_server(live):
     assert json.loads(_get(port, "/healthz"))["clients"] == 0
 
 
-def test_full_server_turns_clients_away(live, monkeypatch):
-    port, app = live
-    _wait_for(lambda: not app.state.clients)
-    monkeypatch.setattr("server.app.MAX_CLIENTS", 1)
-
-    async def scenario():
+def test_full_server_turns_clients_away(store, volumes):
+    async def scenario(port):
         async with _connect(port) as first:
             await first.recv()
             async with _connect(port) as second:
@@ -486,4 +491,5 @@ def test_full_server_turns_clients_away(live, monkeypatch):
                     await asyncio.wait_for(second.recv(), 10)
                 assert error.value.rcvd.code == 1013
 
-    asyncio.run(scenario())
+    with serve(store, volumes, max_clients=1) as (port, _):
+        asyncio.run(scenario(port))

@@ -144,7 +144,7 @@ class ClientConnection:
 
 
 # ----------------------------------------------------------------------------- application
-def create_app(store, volumes, host="0.0.0.0", port=8000, flip=True):
+def create_app(store, volumes, host="0.0.0.0", port=8000, flip=True, max_clients=MAX_CLIENTS):
     """Build the app.  ``volumes`` is the list returned by :func:`preload`."""
     planes_of = {v["id"]: v["planes"] for v in volumes}
     scheduler = RenderScheduler(store, flip=flip)
@@ -200,7 +200,7 @@ def create_app(store, volumes, host="0.0.0.0", port=8000, flip=True):
     @app.websocket("/ws")
     async def slices(websocket: WebSocket):
         await websocket.accept()
-        if len(clients) >= MAX_CLIENTS:
+        if len(clients) >= max_clients:
             await websocket.close(code=1013, reason="server is full")
             return
         client = ClientConnection(next(client_ids), websocket, monitor)
