@@ -5,7 +5,7 @@ This is a 3D medical volume slicing and projection pipeline built in Python (`nu
 
 v2 (merged to `main`, developed on macOS Apple Silicon inside `.venv`) added modular architecture, cross-platform GPU acceleration (Apple Metal `mps` / NVIDIA `cuda` / Numba CPU fallback), trilinear interpolation, benchmarking, and an interactive Streamlit web UI.
 
-v3 is developed on branch `feature/v3-server`. It adds a multi-client server with a QR-code phone client, a live load dashboard, a measured capacity report and a cloud-scaling design (design only, no deployment). Background: `professor_expansion_guidelines.md`.
+v3 (merged to `main`, developed on branch `feature/v3-server`) added a multi-client server with a QR-code phone client, a live load dashboard, a measured capacity report and a cloud-scaling design (design only, no deployment). Background: `professor_expansion_guidelines.md`.
 
 ---
 
