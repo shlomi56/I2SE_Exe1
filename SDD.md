@@ -1,8 +1,8 @@
 # Software Design Document (SDD)
 
-**Product:** 3D-to-2D Volume Plane Projection (`I2SE_Ex1`) · **Version:** 2.0
+**Product:** 3D-to-2D Volume Plane Projection (`I2SE_Ex1`) · **Version:** 3.0
 
-This document describes how version 2 is built. What it must do is defined in the [Software Requirements Specification (SRS)](SRS.md); requirement IDs below (REQ-xx, NFR-xx) refer to it. Setup, usage and measured results are in the [README](README.md).
+This document describes how the system is built. Sections 2 to 7 cover the slicing engine and the single-user tools (version 2). Sections 11 to 15 cover the multi-client server, its capacity and the cloud design (version 3). What the system must do is defined in the [Software Requirements Specification (SRS)](SRS.md); requirement IDs below (REQ-xx, NFR-xx) refer to it. Setup, usage and measured results are in the [README](README.md).
 
 ## 1. Design Goals
 
@@ -13,6 +13,7 @@ This document describes how version 2 is built. What it must do is defined in th
 | One projection API for every backend (REQ-13 to REQ-15) | `Projector` hides whether Numba or PyTorch does the work. |
 | Fast GPU rendering (NFR-01, NFR-02) | Planes are projected in batches, with one transfer back per batch (section 5). |
 | Bounded memory (NFR-04) | Frames are generated lazily and written to the video one by one. |
+| Many clients at once (REQ-26, NFR-09) | One server process with two render threads, locked engines and shared volumes (sections 11 and 12). |
 | Testable UI (NFR-07, NFR-08) | UI logic that does not need Streamlit lives in `src/viewer.py`. |
 
 ## 2. Architecture
@@ -20,10 +21,10 @@ This document describes how version 2 is built. What it must do is defined in th
 ### 2.1 Layers
 
 ```text
-Entry points      Ex0.py (CLI)        benchmark.py        app.py (Streamlit UI)
-                      │                    │                    │
-Orchestration     src/pipeline.py ─────────┤              src/viewer.py
-                      │                    │                    │
+Entry points      Ex0.py (CLI)        benchmark.py        app.py (Streamlit UI)   server/ (many clients)
+                      │                    │                    │                       │
+Orchestration     src/pipeline.py ─────────┤              src/viewer.py         src/volume_store.py
+                      │                    │                    │                       │
 Core              src/io_utils.py   src/geometry.py   src/projection_cpu.py
                   src/projection_gpu.py               src/video.py
 ```
@@ -42,6 +43,8 @@ Dependencies point downwards only. Core modules do not import the orchestration 
 | `src/pipeline.py` | Load-and-validate step; CLI pipeline | `load_valid_planes()` → `PlaneReport`, `filter_valid_planes()`, `run_pipeline()` |
 | `src/video.py` | Write frames to MP4 as they arrive | `StreamingVideoWriter` |
 | `src/viewer.py` | Display styling, 3D scene, upload loading, UI export | `style_frame()`, `build_scene_figure()`, `load_plane_report()`, `skipped_rows_table()`, `export_mp4()` |
+| `src/volume_store.py` | Keep many volumes in memory within a budget (section 11.3) | `VolumeStore`, `HotVolume` |
+| `server/` | Multi-client server, dashboard, load generator, capacity sweep (sections 12 to 14) | `python3 -m server`, `python3 -m server.loadgen`, `python3 -m server.capacity` |
 | `benchmark.py` | Time the backends, compare outputs, build the comparison image | `run_benchmarks()`, `build_comparison()` |
 | `app.py` | Streamlit page: sidebar, tabs, caching | `streamlit run app.py` |
 
@@ -210,11 +213,16 @@ The CLI opens the writer with the size of the first valid plane and writes each 
 | Sample outside the volume | Pixel value 0 |
 | Video file cannot be opened | CLI: error, exit code 1. UI export: error raised before any frame is written |
 | Unknown backend, interpolation or colormap | `ValueError` naming the allowed values |
+| Server port in use, or no usable volume | Error message, exit code 1 |
+| Invalid client message | Error reply to that client only; its connection stays open |
+| A slice fails to render | Error reply; the render thread continues |
+| Client disconnects | Its waiting request is removed |
+| Server full | The client is refused with WebSocket close code 1013; the phone page shows "server full" and retries |
 | Requested GPU not available | `RuntimeError` in the API; CPU fallback with a notice in the UI |
 
 ## 9. Testing Strategy
 
-The suite has 269 tests (`python3 -m pytest -v`).
+The suite has 375 tests (`python3 -m pytest -v`).
 
 | Area | File | Approach |
 | :--- | :--- | :--- |
@@ -225,6 +233,12 @@ The suite has 269 tests (`python3 -m pytest -v`).
 | Benchmark | `test_benchmark.py` | Smoke run on a small synthetic dataset |
 | UI logic | `test_viewer.py` | Styling, scene, export checked by decoding the MP4 |
 | UI flows | `test_app.py` | Headless Streamlit runs: controls, dataset switching, export, benchmark, skipped-row banner |
+| Concurrency | `test_concurrency.py` | Many threads render at once and every image is compared with the single-threaded result |
+| Volume memory | `test_volume_store.py` | Budget, eviction order, pinning, one shared load for concurrent callers |
+| Server and dashboard | `test_server.py` | Scheduler with a blocked render thread; a real server on a free port with 24 WebSocket clients, each checking that it gets the slice it asked for |
+| Load generator and capacity | `test_loadgen.py` | Simulated phones against slow, silent and disconnecting servers; counts compared with a real server; report arithmetic |
+
+The server tests are skipped if the packages in `requirements-server.txt` are missing.
 
 ## 10. Known Limitations
 
@@ -235,3 +249,186 @@ The suite has 269 tests (`python3 -m pytest -v`).
 * **Sampling step.** Samples are taken one voxel apart along each row and the first row is one step from the top edge, as in v1.
 * **Video codec.** `mp4v` plays in desktop players; some browsers cannot play it inline.
 * **MPS precision.** MPS output can differ from the reference on a small fraction of pixels (section 4.3).
+* **One server process.** All clients share one machine, one CPU render thread and one GPU render thread. Section 15 describes how to go beyond that.
+* **No access control.** Anyone on the network who knows the address can view the loaded volumes, and the traffic is not encrypted. The server is meant for a trusted local network.
+* **Capacity was measured on one computer.** See the limits of the measurement in section 14.
+
+## 11. Shared Engine for Many Clients (Phase 6)
+
+Version 2 had one user at a time. Three things had to change before several clients could share the engine.
+
+### 11.1 Locks
+
+| Engine | Problem | Decision |
+| :--- | :--- | :--- |
+| Numba kernel | Its default threading layer (`workqueue`) does not allow two parallel calls at once. Eight threads calling the version 2 kernel aborted the whole Python process. | `project_plane_kernel()` takes one process-wide lock around the compiled function. Slices still use all cores internally, one slice after the other. |
+| PyTorch engine | Two threads would interleave their work on one device and compete for its memory. | One device lock, held for one chunk of planes (section 5.2). Other threads can take their turn between chunks. |
+
+The locks are inside the engine functions, so every caller is safe without knowing about them. The two locks are independent: Numba and the GPU work at the same time.
+
+### 11.2 One GPU copy per volume
+
+In version 2, each GPU projector kept its own float32 copies of the volume, about 8 bytes per voxel for each interpolation mode. `DeviceVolume` now holds one `uint8` copy with a zero border, and the nearest and trilinear projectors share it. Samples are converted to float after they are read.
+
+| GPU memory of the 500³ volume on MPS | Version 2 | Version 3 |
+| :--- | ---: | ---: |
+| One mode | 1,006 MB | 128 MB |
+| Both modes | about 2,018 MB | 128 MB |
+
+The output is unchanged and the speed is the same or slightly better. Devices that use `grid_sample` (CUDA and CPU) need an extra float32 copy for trilinear, which the store counts.
+
+### 11.3 `VolumeStore`
+
+`VolumeStore` keeps loaded volumes ready ("hot") within a memory budget:
+
+* **Catalogue.** `register()` reads only the NRRD header, so the size in memory is known before loading.
+* **Budget.** Each volume counts with its copy in main memory and its copy for the GPU. The default is 8 GB, or half of the main memory if that is less.
+* **Use.** `with store.acquire(id) as volume:` pins the volume, so it cannot be evicted while it is being sliced. Callers that need the same missing volume wait for one shared load. Loading happens outside the lock, so other volumes stay available.
+* **Eviction.** When a new volume does not fit, the least recently used volumes that are not pinned are evicted. If pinned volumes fill the budget, the caller waits, and gets `VolumeBudgetError` after a timeout.
+
+## 12. Multi-Client Server (Phase 7)
+
+### 12.1 Overview
+
+```mermaid
+flowchart LR
+    P1["Phone"] & P2["Phone"] & P3["Simulated phone"] <-- "WebSocket: small JSON request,<br/>JPEG reply" --> A
+    subgraph S["One server process"]
+        A["FastAPI event loop<br/>checks messages, sends images"]
+        A --> Q["RenderScheduler<br/>one waiting request per client"]
+        Q --> C["CPU thread<br/>nearest, Numba"]
+        Q --> G["GPU thread<br/>trilinear, PyTorch, batches"]
+        C & G --> V["VolumeStore<br/>hot volumes, LRU"]
+        C & G -- "JPEG" --> A
+        A --> M["LoadMonitor<br/>1 sample per second"]
+    end
+    M --> D["/dashboard"]
+```
+
+| Module | Responsibility |
+| :--- | :--- |
+| `server/__main__.py` | Command line: bind the port, load and warm up all volumes, print the QR code, run uvicorn |
+| `server/app.py` | Pages, message checking, one `ClientConnection` per WebSocket |
+| `server/scheduler.py` | `RenderScheduler`: the two render threads and their queues |
+| `server/network.py` | Address detection, QR code, open-file limit |
+| `server/metrics.py` | `LoadMonitor`: the figures behind the dashboard |
+| `server/static/` | Phone page, QR page and dashboard: plain HTML with no external files, so they work offline |
+
+### 12.2 Protocol
+
+The client sends `{"seq": 7, "volume": "onion", "index": 60, "mode": "nearest"}`, optionally with `"rtt"`, its last measured round trip. The reply is binary: `seq` (uint32), server time in ms (float32), then the JPEG (quality 80). Requests are at most 1 KB, and every field is checked against the loaded volumes.
+
+### 12.3 Scheduling
+
+* **A render thread per engine.** Numba is the fastest engine for nearest, and only the PyTorch engine offers trilinear (section 5.3). Because each engine has its own lock, two threads keep both busy, and slow trilinear slices do not hold up nearest ones.
+* **Newest request wins.** Each client has one waiting slot. While a finger moves over the slider, a new position replaces the waiting one but keeps its place in the queue. The queue is therefore never longer than the number of clients, and no client starves.
+* **Batches on the GPU.** The GPU thread takes all waiting requests for the same volume, up to 1.2 million output pixels: about 18 slices of 255 × 255, or 4 of the 500³ volume. The limit keeps one batch at roughly 20 ms, so clients on other volumes do not wait long.
+* **Sending.** Each connection also keeps only its newest unsent image. A phone on a slow connection skips images instead of falling behind.
+
+### 12.4 Joining
+
+`lan_addresses()` lists the computer's addresses, leaves out loopback, unconfigured (169.254.x.x), VPN and container addresses, and prefers the one used by the default route. It is evaluated again for each page view, so the QR code follows a change of network. macOS terminals allow only 256 open files per process, which about 250 connections would use up, so the server raises this limit when it starts.
+
+## 13. Load Dashboard (Phase 8)
+
+`LoadMonitor` takes one sample per second on the event loop and stores the result as ready-made JSON. Dashboards fetch that JSON, so ten viewers cost no more sampling than one.
+
+| Figure | Source |
+| :--- | :--- |
+| Slices per second, thread busy % | Differences between counters that the render threads keep |
+| Round trip p50 / p95 | Measured by each client and sent with its next request; last 5 seconds |
+| Server part of the round trip | From receiving the request to the finished JPEG. The rest is network and client time |
+| Volume memory | `VolumeStore.stats()` |
+
+**Thread busy %** is the share of time a render thread works on slices, including the time it waits for the GPU. It shows how close the server is to its limit. It is not hardware GPU utilization, which macOS reports only to administrators.
+
+In a test with 60 clients, the dashboard and the clients' own counts agreed (480.5 and 480.2 nearest slices per second, the same p50 and p95). Five viewers did not change the throughput of about 1,900 slices per second.
+
+## 14. Capacity Model (Phase 9)
+
+Three independent limits decide how many clients one machine can serve. The [capacity report](docs/capacity/CAPACITY.md) has the full results and the method.
+
+| Limit | Model | Result on Apple M4, 16 GB |
+| :--- | :--- | :--- |
+| Memory | budget ÷ bytes per volume | 455 volumes of 256×256×130 or 31 of 500³ in 8 GB |
+| Rendering | measured with simulated phones until NFR-10 is missed | 190 clients (80% nearest, 20% trilinear, 10 slices/s each) |
+| Network | link speed ÷ (bytes per slice on the wire × slices/s) | 972 clients at 1 Gbps, 9,721 at 10 Gbps |
+
+**Rendering is the limit**, by a factor of five over a 1 Gbps link. Memory limits how many different volumes are ready, not how many clients can share them.
+
+`server.loadgen` simulates the phone page: one request on its way at a time, always for the newest position. `server.capacity` raises the number of clients until the service level is missed, narrows the limit to about 4% and confirms it for 12 seconds.
+
+Limits of the measurement:
+
+* The simulated clients ran on the server machine, so the server numbers are conservative lower bounds. The gain from moving them elsewhere is not known and may be modest, because a render thread was the bottleneck while the computer was at most half busy.
+* Round trips contain no network delay, and the network limits are calculated, not measured. They do not apply to Wi-Fi.
+
+For planning, 70% of the limit is used: 133 clients for the mixed load.
+
+## 15. Cloud Scaling Design
+
+This section is a design. Nothing in it has been built or measured in the cloud.
+
+### 15.1 Architecture
+
+```mermaid
+flowchart LR
+    C["Phones and browsers"] -- "wss://…/ws?volume=onion" --> LB["Load balancer<br/>TLS, sign-in,<br/>routes by volume id"]
+    LB --> N1["GPU node 1<br/>render server<br/>hot: onion, croissant"]
+    LB --> N2["GPU node 2<br/>render server<br/>hot: MR head"]
+    LB -.-> N3["GPU node 3<br/>started on demand"]
+    N1 & N2 -.-> |"load on first use"| O[("Object storage<br/>all volumes")]
+    N1 & N2 --> |"queue delay"| AS["Auto-scaler"]
+    AS -.-> |"adds and removes nodes"| N3
+```
+
+| Part | Role | Example services |
+| :--- | :--- | :--- |
+| Load balancer | Ends TLS, checks the user, sends all clients of a volume to the same node | Envoy, or a managed load balancer with a small routing service |
+| GPU nodes | Run today's `server/` in a container. `VolumeStore` becomes a cache of the object storage | AWS EC2 G-series, Google Cloud or Azure GPU instances |
+| Auto-scaler | Adds and removes nodes according to queue delay | EC2 Auto Scaling, or Kubernetes with a custom metric |
+| Object storage | Holds every volume and its planes; the only permanent copy | Amazon S3, Google Cloud Storage, Azure Blob Storage |
+
+### 15.2 Routing by volume
+
+If clients were spread at random, every node would soon need every volume in memory. The balancer instead hashes the volume id to pick the node (consistent hashing), which has two benefits: each volume is loaded once, and requests for the same volume meet on one GPU, where they form batches.
+
+* **Popular volumes.** One node cannot serve every client of a very popular volume. When the chosen node is above its limit, the balancer uses the next node on the hash ring, which loads its own copy (consistent hashing with bounded loads). Nodes only read volumes, so copies need no synchronisation.
+* **Changing the volume.** A WebSocket stays on the node it was opened to. The volume therefore becomes part of the address, and the client reconnects when the user picks another one.
+
+### 15.3 Scaling on queue delay
+
+Queue delay is the time a request waits before its render thread starts on it. It is a better signal than CPU or GPU utilization: a thread can be 95% busy and still answer in time, but as soon as requests wait, users notice. In our sweep, the p95 round trip of nearest clients was 16 ms with 182 clients and 103 ms with 190.
+
+| Rule | Starting value |
+| :--- | :--- |
+| Add nodes | p95 queue delay above 30 ms for 30 seconds |
+| Remove a node | p95 queue delay below 5 ms and thread busy below 40%, for 10 minutes |
+| Always running | At least 2 nodes, so one can fail |
+| Removing safely | The node accepts no new clients; the remaining ones are closed and reconnect elsewhere by themselves |
+
+The delay rises suddenly near the limit, and a new GPU node needs minutes to start. Each node should therefore be planned at 70% of its limit, which leaves time to react. These values are starting points and must be tuned under real load.
+
+### 15.4 Example: 1,000 clients
+
+With the mixed load at 10 slices/s and nodes as fast as the measured Mac:
+
+* **Nodes:** 1,000 ÷ 133 = 8 nodes, plus 1 spare.
+* **Traffic:** 1,000 × 10 × 12.9 KB = 129 MB/s, about 1.03 Gbps in total, or 0.13 Gbps per node.
+
+Cloud GPUs will give a different number per node. Running `python3 -m server.capacity` on the chosen instance type replaces the 133.
+
+### 15.5 What has to change in the code
+
+| Today | Needed for the cloud |
+| :--- | :--- |
+| Volumes are read from a local folder | A loader for object storage behind `VolumeStore.register()` |
+| All volumes are loaded at start | Load on first use, which `VolumeStore` already supports |
+| Volume chosen in each message | Volume in the address, so the balancer can route |
+| The dashboard shows one server | Queue delay exported per node to a monitoring system |
+| No access control, no encryption | Sign-in, a check of who may see which volume, and TLS |
+| Tested on Apple `mps` | Capacity measured on NVIDIA `cuda` |
+
+### 15.6 Why the computation stays on the server
+
+Clients receive only rendered images. The volume and the algorithm never leave the server, which makes the software harder to copy, keeps the data in one controlled place and lets any phone act as a workstation. In return, every user needs a connection, the operator pays for GPUs and traffic, and a client could still save the images it is shown.

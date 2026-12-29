@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Slice server load</title>
+<style>
+  :root { color-scheme: light; --page: #f4f5f6; --surface: #fff; --text: #191919; --muted: #5f5f5f; --line: #dfe1e4;
+          --cpu: #257de0; --gpu: #f47230; --p95: #191919; --p50: #8a8a8a; --bad: #b3261e; }
+  @media (prefers-color-scheme: dark) {
+    :root { color-scheme: dark; --page: #101010; --surface: #191919; --text: #efefef; --muted: #a8a8a8; --line: #333;
+            --cpu: #338ced; --gpu: #e76624; --p95: #efefef; --p50: #8a8a8a; --bad: #ff8a7a; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; padding: 16px 20px; background: var(--page); color: var(--text);
+         font: 16px/1.35 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+         display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr) clamp(210px, 19vw, 340px);
+         grid-template-rows: auto auto minmax(190px, 1fr) auto;
+         grid-template-areas: "head head" "tiles join" "charts join" "volumes volumes"; }
+  header { grid-area: head; display: flex; align-items: baseline; justify-content: space-between; gap: 16px; }
+  h1 { margin: 0; font-size: 24px; }
+  h2 { margin: 0; font-size: 16px; font-weight: 600; }
+  #status { color: var(--muted); }
+  #status.bad { color: var(--bad); font-weight: 600; }
+  .stale .live { opacity: .35; }
+  .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; min-width: 0; }
+  .muted { color: var(--muted); }
+  .key { display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin-right: 6px; }
+  .cpu { background: var(--cpu); } .gpu { background: var(--gpu); } .p50 { background: var(--p50); } .p95 { background: var(--p95); }
+
+  .tiles { grid-area: tiles; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+  .value { font-size: clamp(26px, 2.7vw, 46px); font-weight: 650; line-height: 1.15; white-space: nowrap; }
+  .value small { font-size: .5em; font-weight: 500; color: var(--muted); }
+  .tile .muted { font-size: 14px; }
+  .meter { height: 6px; margin: 6px 0 4px; border-radius: 3px; background: var(--line); overflow: hidden; }
+  .meter i { display: block; height: 100%; min-width: 2px; background: var(--muted); }
+
+  .charts { grid-area: charts; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+  .chart { display: flex; flex-direction: column; }
+  .legend { display: flex; flex-wrap: wrap; gap: 2px 10px; margin: 4px 0 6px; font-size: 14px; }
+  .legend b { font-variant-numeric: tabular-nums; }
+  .plot { flex: 1; min-height: 110px; position: relative; }
+  .plot svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  .plot text { font-size: 12px; fill: var(--muted); }
+  .tip { position: absolute; top: 0; padding: 6px 10px; font-size: 13px; white-space: nowrap; pointer-events: none;
+         background: var(--surface); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 2px 8px #0003; }
+
+  .join { grid-area: join; display: flex; flex-direction: column; align-items: center; justify-content: center;
+          gap: 10px; text-align: center; }
+  .join img { width: 100%; max-width: 300px; border-radius: 6px; background: #fff; }
+  .join code { font-size: 15px; overflow-wrap: anywhere; }
+  .join a { padding: 9px 14px; border: 1px solid var(--muted); border-radius: 8px; color: inherit; text-decoration: none; }
+  .join a:hover { background: var(--page); }
+  a:focus-visible { outline: 3px solid var(--cpu); outline-offset: 2px; }
+
+  .volumes { grid-area: volumes; overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { padding: 5px 10px; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  th { font-size: 14px; font-weight: 500; color: var(--muted); }
+  th:first-child, td:first-child { text-align: left; padding-left: 0; }
+  td { border-top: 1px solid var(--line); }
+  td:first-child { font-weight: 600; }
+  .bar { width: 34%; }
+  .bar div { display: flex; gap: 2px; height: 12px; }
+  .bar i { height: 100%; border-radius: 0 4px 4px 0; }
+  tr.idle td { color: var(--muted); font-weight: 400; }
+
+  @media (max-width: 900px) {
+    body { grid-template-columns: minmax(0, 1fr); grid-template-rows: none;
+           grid-template-areas: "head" "tiles" "charts" "volumes" "join"; }
+    .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .charts { grid-template-columns: minmax(0, 1fr); }
+    .plot { min-height: 150px; }
+    .bar { display: none; }
+  }
+</style>
+</head>
+<body>
+<header><h1>Slice server load</h1><span id="status" role="status">Connecting</span></header>
+
+<section class="tiles live">
+  <div class="panel tile"><h2>Clients</h2><div class="value" id="clients">–</div><div class="muted" id="slicing"></div></div>
+  <div class="panel tile"><h2>Slices per second</h2><div class="value" id="rate">–</div><div class="muted" id="waiting"></div></div>
+  <div class="panel tile"><h2>Round trip, p50 / p95</h2><div class="value" id="rtt">–</div><div class="muted" id="server"></div></div>
+  <div class="panel tile"><h2>Volume memory</h2><div class="value" id="memory">–</div>
+    <div class="meter"><i id="used"></i></div><div class="muted" id="budget"></div></div>
+</section>
+
+<section class="charts live" id="charts"></section>
+
+<aside class="panel join">
+  <h2>Scan to join</h2>
+  <img id="qr" alt="QR code that opens the slice viewer" hidden>
+  <code id="url"></code>
+  <a href="/join" target="_blank">Full-screen QR code</a>
+</aside>
+
+<section class="panel volumes live">
+  <table>
+    <thead><tr><th>Volume</th><th>Size</th><th>Clients viewing</th>
+      <th><span class="key cpu"></span><span class="cpu-name"></span>/s</th>
+      <th><span class="key gpu"></span><span class="gpu-name"></span>/s</th>
+      <th class="bar"></th><th>Memory</th></tr></thead>
+    <tbody id="volumes"></tbody>
+  </table>
+</section>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const names = { cpu: "CPU nearest", gpu: "GPU trilinear", p50: "p50", p95: "p95" };
+const rate = v => v >= 100 ? Math.round(v).toLocaleString("en") : v.toFixed(v < 10 && v % 1 ? 1 : 0);
+const ms = v => v === null ? "–" : v < 10 ? v.toFixed(1) : String(Math.round(v));
+const megabytes = b => b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${(b / 1e6).toFixed(b < 1e7 ? 1 : 0)} MB`;
+const prettify = id => id.replace(/_\d+$/, "").replace(/_/g, " ").replace(/^./, c => c.toUpperCase());
+
+// `at`: column of each series in a history row. Stacked series are drawn from the bottom up.
+const CHARTS = [
+  { title: "Slices per second", series: { cpu: 0, gpu: 1 }, stacked: true, floor: 10, show: v => rate(v) },
+  { title: "Round trip measured by clients", series: { p95: 3, p50: 2 }, floor: 10, show: v => v === null ? "–" : `${ms(v)} ms` },
+  { title: "Render thread busy % (not GPU utilization)", series: { cpu: 4, gpu: 5 }, max: 100, show: v => `${Math.round(v)}%`,
+    hint: "Share of each second the thread spends on slices, including waiting for the GPU. macOS reports GPU utilization separately." },
+];
+let data = null, shownJoin;
+
+for (const chart of CHARTS) {
+  chart.panel = document.createElement("div");
+  chart.panel.className = "panel chart";
+  if (chart.hint) chart.panel.title = chart.hint;
+  chart.panel.innerHTML = `<h2>${chart.title}</h2><div class="legend"></div>
+    <div class="plot"><svg role="img" aria-label="${chart.title}, last two minutes"></svg><div class="tip" hidden></div></div>`;
+  [chart.legend, chart.plot] = chart.panel.querySelectorAll(".legend, .plot");
+  [chart.svg, chart.tip] = chart.plot.children;
+  chart.pointer = null;
+  chart.plot.onpointermove = e => { chart.pointer = e.clientX - chart.plot.getBoundingClientRect().left; draw(chart); };
+  chart.plot.onpointerleave = () => { chart.pointer = null; draw(chart); };
+  $("charts").append(chart.panel);
+}
+
+function niceMax(v) {
+  const unit = 10 ** Math.floor(Math.log10(v));
+  return [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find(s => s * unit >= v) * unit;
+}
+
+const legendItems = (chart, row) => Object.entries(chart.series)
+  .map(([key, at]) => `<span><span class="key ${key}"></span>${names[key]} <b>${chart.show(row[at])}</b></span>`);
+
+function draw(chart) {
+  if (!data || !data.history.length) return;
+  const { history, history_length: slots, period } = data;
+  const w = chart.plot.clientWidth, h = chart.plot.clientHeight, left = 42, bottom = h - 20, top = 8, right = w - 6;
+  const keys = Object.entries(chart.series);
+  const totals = history.map(row => chart.stacked ? keys.reduce((s, [, at]) => s + row[at], 0)
+                                                  : Math.max(...keys.map(([, at]) => row[at] ?? 0)));
+  const max = chart.max || niceMax(Math.max(chart.floor, ...totals));
+  const x = i => right - (history.length - 1 - i) / (slots - 1) * (right - left);
+  const y = v => bottom - v / max * (bottom - top);
+
+  let out = "";
+  for (const v of [0, max / 2, max])
+    out += `<line x1="${left}" x2="${right}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/>` +
+           `<text x="${left - 6}" y="${y(v) + 4}" text-anchor="end">${v.toLocaleString("en")}${chart.max ? "%" : ""}</text>`;
+  const span = slots * period;
+  out += `<text x="${left}" y="${h - 3}">${span} s ago</text><text x="${right}" y="${h - 3}" text-anchor="end">now</text>`;
+
+  const base = history.map(() => 0);
+  for (const [key, at] of keys) {
+    let path = "", area = "", pen = "M";
+    history.forEach((row, i) => {
+      if (row[at] === null) { pen = "M"; return; }   // no measurements: leave a gap
+      const from = y(base[i]);
+      if (chart.stacked) base[i] += row[at];
+      const point = `${x(i).toFixed(1)} ${y(chart.stacked ? base[i] : row[at]).toFixed(1)}`;
+      if (chart.stacked && !row[at]) pen = "M";      // an empty band has no edge of its own
+      else { path += pen + point; pen = "L"; }
+      area = (area ? area.replace("|", `L${point}|`) : `M${point}|`) + `L${x(i).toFixed(1)} ${from.toFixed(1)}~`;
+    });
+    if (chart.stacked && area) {   // the lower edge runs back from right to left
+      const [upper, lower] = area.split("|");
+      out += `<path d="${upper}${lower.split("~").reverse().join("")}Z" fill="var(--${key})" fill-opacity=".25"/>`;
+    }
+    out += `<path d="${path}" fill="none" stroke="var(--${key})" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+  }
+
+  chart.tip.hidden = true;
+  if (chart.pointer !== null) {
+    const i = Math.round(history.length - 1 - (right - chart.pointer) / (right - left) * (slots - 1));
+    if (i >= 0 && i < history.length) {
+      out += `<line x1="${x(i)}" x2="${x(i)}" y1="${top}" y2="${bottom}" stroke="var(--muted)"/>`;
+      const ago = Math.round((history.length - 1 - i) * period);
+      chart.tip.innerHTML = [ago ? `${ago} s ago` : "now", ...legendItems(chart, history[i])].join("<br>");
+      chart.tip.hidden = false;
+      const width = chart.tip.offsetWidth;
+      chart.tip.style.left = `${x(i) + 12 + width > w ? x(i) - 12 - width : x(i) + 12}px`;
+    }
+  }
+  chart.svg.innerHTML = out;
+  chart.legend.innerHTML = legendItems(chart, history[history.length - 1]).join("");
+}
+
+function showVolumes() {
+  const top = Math.max(1, ...data.volumes.map(v => v.cpu + v.gpu));
+  $("volumes").replaceChildren(...data.volumes.map(v => {
+    const row = document.createElement("tr");
+    row.className = v.cpu + v.gpu > 0 ? "" : "idle";
+    for (const text of [prettify(v.id), v.shape.join("×"), v.clients, rate(v.cpu), rate(v.gpu)])
+      row.insertCell().textContent = text;
+    const bar = row.insertCell(), track = document.createElement("div");
+    bar.className = "bar";
+    for (const key of ["cpu", "gpu"]) if (v[key] > 0) {
+      const part = document.createElement("i");
+      part.className = key;
+      part.style.width = `${v[key] / top * 100}%`;
+      track.append(part);
+    }
+    bar.append(track);
+    row.insertCell().textContent = v.nbytes ? megabytes(v.nbytes) : "not loaded";
+    return row;
+  }));
+}
+
+function show() {
+  const { clients, lanes, round_trip: trip, server_time: server, memory, volumes, join } = data;
+  names.gpu = ["mps", "cuda"].includes(memory.device) ? "GPU trilinear" : "PyTorch CPU trilinear";
+  for (const key of ["cpu", "gpu"])
+    for (const label of document.querySelectorAll(`.${key}-name`)) label.textContent = names[key];
+
+  $("clients").textContent = clients.connected;
+  $("slicing").textContent = `${clients.slicing} slicing now`;
+  $("rate").textContent = rate(lanes.cpu.rate + lanes.gpu.rate);
+  const failed = lanes.cpu.failed + lanes.gpu.failed;
+  $("waiting").textContent = `${lanes.cpu.waiting + lanes.gpu.waiting} waiting` + (failed ? `, ${failed} failed since start` : "");
+  $("rtt").innerHTML = trip.count ? `${ms(trip.p50)} / ${ms(trip.p95)} <small>ms</small>` : "–";
+  $("server").textContent = server.count ? `server part ${ms(server.p50)} / ${ms(server.p95)} ms`
+                                         : `no slices in the last ${data.latency_seconds} s`;
+  $("memory").textContent = megabytes(memory.used_bytes);
+  $("used").style.width = `${Math.min(100, memory.used_bytes / memory.budget_bytes * 100)}%`;
+  $("budget").textContent = `${volumes.filter(v => v.nbytes).length} loaded, budget ${megabytes(memory.budget_bytes)}`;
+
+  if (join !== shownJoin) {   // also follows a change of Wi-Fi network
+    shownJoin = join;
+    $("qr").hidden = !join;
+    if (join) $("qr").src = `/qr.svg?for=${encodeURIComponent(join)}`;
+    $("url").textContent = join ? join.replace(/^http:\/\/|\/$/g, "") : "No network address found. Connect this computer to the demo network.";
+  }
+  CHARTS.forEach(draw);
+  showVolumes();
+}
+
+function setStatus(text, bad) {
+  if ($("status").textContent !== text) $("status").textContent = text;
+  $("status").className = bad ? "bad" : "";
+  document.body.classList.toggle("stale", bad);
+}
+
+async function poll() {
+  if (!document.hidden) {
+    try {
+      const reply = await fetch("/dashboard/data", { cache: "no-store", signal: AbortSignal.timeout?.(3000) });
+      const next = await reply.json();
+      if (next.sample) { data = next; show(); setStatus("Live, updated every second", false); }
+    } catch (error) {
+      console.error(error);
+      setStatus("Server not responding, retrying", true);
+    }
+  }
+  setTimeout(poll, 1000);
+}
+addEventListener("resize", () => CHARTS.forEach(draw));
+poll();
+</script>
+</body>
+</html>

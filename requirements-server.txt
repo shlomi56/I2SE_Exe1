@@ -1,0 +1,8 @@
+# Extra dependencies for the multi-client server (python3 -m server).
+# The CLI, benchmark and Streamlit UI only need requirements.txt.
+-r requirements.txt
+fastapi>=0.110
+uvicorn>=0.29
+websockets>=12.0
+segno>=1.6
+psutil>=5.9

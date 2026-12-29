@@ -1,7 +1,7 @@
 # I2SE_Exe1
 Algorithm: Implementing a plane projection of 3D volume
 
-> 📘 **Engineering retrospective:** [PROJECT_SUMMARY.md](PROJECT_SUMMARY.md) walks through every phase of the v2 upgrade: what was built, what went wrong, and what was learned.
+> 📘 **Engineering retrospective:** [PROJECT_SUMMARY.md](PROJECT_SUMMARY.md) walks through every phase of v2 and v3: what was built, what went wrong, and what was learned.
 
 ## Overview
 This repository implements a 3D-to-2D projection algorithm. It reads a 3D raster matrix from an `.nrrd` file, processes a series of cutting planes defined in a `.csv` file, and outputs the sequence of 2D projections as an `.mp4` video.
@@ -11,6 +11,15 @@ Version 2 restructures the original single-file CLI into a modular package and a
 * **A PyTorch projection engine** for Apple Metal (`mps`), NVIDIA (`cuda`) or the CPU, with **nearest-neighbour** and **trilinear** interpolation, and batched rendering of many planes per GPU pass.
 * **A benchmark script** comparing Numba CPU against the GPU engine (per-frame and batched), with nearest-vs-trilinear comparison images.
 * **An interactive Streamlit web UI** with a synced 3D/2D view, display controls, streaming MP4 export and a benchmarks tab.
+
+Version 3 turns the engine into a **multi-client server**:
+
+* **Phones as clients.** Visitors scan a QR code and slice one of several volumes at the same time as everyone else. No installation is needed.
+* **A live load dashboard** and **a load generator** that adds simulated phones next to the real ones.
+* **A measured capacity:** one Apple M4 with 16 GB serves **190 clients** at 10 slices per second each (80% nearest, 20% trilinear), and 8 GB holds 455 volumes of 256×256×130 or 31 of 500³. See the [capacity report](docs/capacity/CAPACITY.md).
+* **A cloud-scaling design** (design only): [SDD section 15](SDD.md#15-cloud-scaling-design).
+
+To try it, go to [Running the Live Multi-Client Demo](#running-the-live-multi-client-demo).
 
 The original command `python3 Ex0.py <file.nrrd> <file.csv> <file.mp4>` still works unchanged.
 
@@ -47,15 +56,26 @@ I2SE_Ex1/
 ├── app.py                 # Streamlit web UI
 ├── benchmark.py           # Multi-backend benchmark (table + comparison PNG)
 ├── requirements.txt
+├── requirements-server.txt  # extra packages for server/ only
 ├── src/
 │   ├── io_utils.py        # parse_csv_planes(), normalize_volume_to_uint8(), load_nrrd_volume()
 │   ├── geometry.py        # validate_plane_geometry() -> bool
 │   ├── projection_cpu.py  # project_plane_kernel(): Numba parallel kernel (reference)
 │   ├── projection_gpu.py  # PyTorch engine: device selection, nearest/trilinear, batching
+│   ├── volume_store.py    # VolumeStore: many volumes in memory, with a budget and LRU eviction
 │   ├── pipeline.py        # run_pipeline(): NRRD + CSV -> validated planes -> MP4
 │   ├── video.py           # StreamingVideoWriter: frames go straight to disk, flipped by default
 │   └── viewer.py          # UI helpers: window/level, colormaps, 3D scene, MP4 export
-├── tests/                 # pytest suite (269 tests)
+├── server/                # multi-client server (python3 -m server)
+│   ├── app.py             # phone page, QR page, dashboard and WebSocket
+│   ├── scheduler.py       # CPU and GPU render threads, newest request wins
+│   ├── metrics.py         # load figures for the dashboard
+│   ├── network.py         # address detection and QR code
+│   ├── loadgen.py         # simulated phones (python3 -m server.loadgen)
+│   ├── capacity.py        # capacity sweep (python3 -m server.capacity)
+│   └── static/            # phone page, QR page, dashboard
+├── docs/                  # capacity report, presentation, demo runbook
+├── tests/                 # pytest suite (375 tests)
 ├── benchmark_results/     # nearest-vs-trilinear comparison images
 └── data/                  # sample volumes (.nrrd) and cutting planes (.csv)
 ```
@@ -69,6 +89,8 @@ I2SE_Ex1/
 | `src/pipeline.py` | `load_valid_planes()`: one loading step that returns the valid planes plus every skipped row (unreadable or invalid geometry), used by the CLI and the UI. CLI pipeline: load, project, stream to MP4. |
 | `src/video.py` | `StreamingVideoWriter`: writes each frame as it is produced (memory does not grow with frame count). Accepts grayscale or colour frames and applies `cv2.flip(frame, 1)` by default so videos are not mirrored. |
 | `src/viewer.py` | Streamlit-independent UI logic, so it can be unit tested. |
+| `src/volume_store.py` | `VolumeStore`: keeps many volumes ready in main and GPU memory, within a budget. Evicts the least recently used one that is not in use. |
+| `server/` | The multi-client server: see [SDD section 12](SDD.md#12-multi-client-server-phase-7). |
 
 **Data flow:** `.nrrd` → `load_nrrd_volume` → uint8 volume · `.csv` → `parse_csv_planes` → `validate_plane_geometry` → planes → `Projector` (Numba or PyTorch) → float32 frames → `StreamingVideoWriter` → `.mp4`.
 
@@ -110,6 +132,8 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 `requirements.txt` installs `numpy`, `numba`, `pynrrd`, `opencv-python`, `torch`, `streamlit`, `plotly` and `pytest`. For CUDA, install the matching `torch` build from [pytorch.org](https://pytorch.org/get-started/locally/) if the default wheel is CPU-only on your platform.
+
+For the multi-client server, also run `pip install -r requirements-server.txt` (`fastapi`, `uvicorn`, `websockets`, `segno`, `psutil`). The CLI, benchmark and Streamlit UI do not need it.
 
 ### 4. Run the Test Suite
 ```bash
@@ -162,6 +186,47 @@ python3 benchmark.py data/onion.nrrd data/onion.csv --repeats 5
 ```
 Prints FPS, total render time, speedup over Numba and pixel agreement with the Numba output for each backend. It also saves a nearest-vs-trilinear PNG to `benchmark_results/<dataset>_nearest_vs_trilinear.png`.
 
+## Running the Live Multi-Client Demo
+
+The [demo runbook](docs/DEMO_RUNBOOK.md) has the full rehearsal checklist, the backup plan and the shot list for the backup video.
+
+**1. Start the server** (terminal 1). It loads every sample volume in a few seconds, then prints a QR code and the addresses.
+```bash
+pip install -r requirements-server.txt      # once
+python3 -m server
+```
+The computer and the phones must be on the same network. If macOS asks, allow incoming connections. If the QR code shows the address of the wrong network, restart with `--host <address>`; to use another port, add `--port 8080`.
+
+**2. Open the dashboard** on the projector: <http://127.0.0.1:8000/dashboard>. Visitors scan its QR code, or the full-screen one at <http://127.0.0.1:8000/join>.
+
+**3. Add simulated phones** (terminal 2). They join one by one over 30 seconds, next to the real phones. Ctrl+C stops them.
+```bash
+python3 -m server.loadgen --clients 130 --fps 10 --ramp 30 --duration 60
+```
+
+![Load dashboard with 130 simulated phones](docs/images/dashboard.png)
+
+*130 simulated phones on an Apple M4. The address is an example.*
+
+"Thread busy %" is the share of time a render thread works on slices. It is not hardware GPU utilization.
+
+| Option of `server.loadgen` | Meaning |
+| :--- | :--- |
+| `--url` | Server address (default `http://127.0.0.1:8000/`) |
+| `--clients`, `--fps` | Number of simulated phones, and slider positions per second for each |
+| `--trilinear-ratio` | Share of clients using trilinear (default 0.2) |
+| `--ramp`, `--duration` | Seconds to add the clients, and seconds at full load |
+| `--json FILE` | Save the summary |
+
+### Measured capacity
+
+| Load per client | This server (measured) | 1 Gbps link | 10 Gbps link |
+| :--- | ---: | ---: | ---: |
+| 80% nearest / 20% trilinear, 10 slices/s | **190 clients** | 972 | 9,721 |
+| 80% nearest / 20% trilinear, 30 slices/s | **65 clients** | 324 | 3,240 |
+
+Rendering is the limit, not the network. The [capacity report](docs/capacity/CAPACITY.md) has all workloads, the service level and the method. The simulated clients ran on the server machine, so the measured numbers are conservative lower bounds. `python3 -m server.capacity` repeats the measurement in about six minutes.
+
 ## Benchmark Results
 
 **Hardware:** Apple M4 (10-core CPU), 16 GB RAM, macOS 26.7 · Python 3.9.6, PyTorch 2.8.0 (MPS), Numba CPU.
@@ -207,7 +272,7 @@ Top: full slice with the zoom region outlined. Bottom: 8× zoom on the region wi
 ## Testing
 
 ```bash
-python3 -m pytest -v      # 269 tests
+python3 -m pytest -v      # 375 tests
 ```
 
 | File | Tests | Covers |
@@ -220,8 +285,12 @@ python3 -m pytest -v      # 269 tests
 | `tests/test_benchmark.py` | 4 | Benchmark table, PNG output, error handling, edge-crop selection. |
 | `tests/test_viewer.py` | 17 | Window/level, colormaps, 3D scene, upload loading, MP4 export (decoded to check frame count, colour and flip). |
 | `tests/test_app.py` | 7 | Headless Streamlit runs (`AppTest`): startup, every control, dataset switching, export, benchmark tab, upload mode, skipped-row banner. |
+| `tests/test_concurrency.py` | 6 | Many threads rendering at once give the same images as one thread, on every engine. |
+| `tests/test_volume_store.py` | 14 | Memory budget, LRU eviction, volumes in use are kept, one shared load for concurrent callers. |
+| `tests/test_server.py` | 52 | Scheduler, address detection, message checking, dashboard figures, and a real server with 24 clients checking that each gets its own slice. |
+| `tests/test_loadgen.py` | 34 | Simulated phones, dropped positions and timeouts, Ctrl+C, capacity search and report. |
 
-GPU tests run on the PyTorch CPU device and on every GPU found (`mps` / `cuda`). Tests that need the sample data are skipped if `data/` is missing.
+GPU tests run on the PyTorch CPU device and on every GPU found (`mps` / `cuda`). Tests that need the sample data are skipped if `data/` is missing. Server tests are skipped if the packages in `requirements-server.txt` are missing.
 
 ## Dataset Overview
 
@@ -298,7 +367,10 @@ See [ISSUES](ISSUES) for the full list. Status in v2:
 * ISU-1, ISU-3, ISU-4 and ISU-5 are unchanged.
 
 ## Documentation
-* [Project Summary & Engineering Retrospective](PROJECT_SUMMARY.md) - Phase-by-phase account of the v2 upgrade, including the Phase 3.5 GPU batching analysis.
-* [Software Requirements Specification (SRS)](SRS.md) - What v2 must do: functional and non-functional requirements (validation rules, GPU engine, trilinear interpolation, streaming export, web UI), use cases and a traceability table.
-* [Software Design Document (SDD)](SDD.md) - How v2 is built: modular architecture (`src/`), data flow, the validation pipeline, the GPU batching design (Phase 3.5), error handling and testing strategy.
-* [CLAUDE.md](CLAUDE.md) - Project rules and the phased v2 roadmap.
+* [Project Summary & Engineering Retrospective](PROJECT_SUMMARY.md) - Phase-by-phase account of v2 and v3, including the Phase 3.5 GPU batching analysis.
+* [Software Requirements Specification (SRS)](SRS.md) - What the system must do: functional and non-functional requirements (validation rules, GPU engine, streaming export, web UI, multi-client server), use cases and a traceability table.
+* [Software Design Document (SDD)](SDD.md) - How it is built: modular architecture, validation pipeline, GPU batching (Phase 3.5), the multi-client server, the capacity model and the cloud-scaling design.
+* [Capacity report](docs/capacity/CAPACITY.md) - Measured limits of the server, with the raw data.
+* [Presentation](docs/presentation.html) - Six slides. Download it and open it in a browser; it works offline and prints to PDF.
+* [Demo runbook](docs/DEMO_RUNBOOK.md) - Commands, rehearsal checklist and backup video.
+* [CLAUDE.md](CLAUDE.md) - Project rules and the phased roadmap.

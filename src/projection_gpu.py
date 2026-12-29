@@ -15,9 +15,17 @@ in vectorised form and adds trilinear interpolation.
 Device selection (``select_device``): ``auto`` tries ``mps`` -> ``cuda`` ->
 ``cpu``.  On ``cpu`` nearest projection uses the Numba kernel; trilinear uses
 PyTorch on the CPU (Numba has no trilinear kernel).
+
+Memory: a :class:`DeviceVolume` holds one zero-padded copy of the volume in its
+own dtype (uint8 in the pipeline, i.e. ~1 byte per voxel) and can be shared by
+any number of projectors, e.g. nearest and trilinear.
+
+Thread safety: device passes are serialised by a process-wide lock, held for
+one chunk at a time, so projectors may be used from several threads.
 """
 
 import math
+import threading
 
 import numpy as np
 
@@ -38,6 +46,10 @@ _FALLBACK_SHAPE = (10, 10)
 # Grid samples (rows x longest row) per device pass; bounds peak device memory
 # to a few hundred MB (positions, indices and temporaries per sample).
 DEFAULT_MAX_SAMPLES = 1 << 22
+# Zero voxels around the volume on the device.  Nearest needs 1, the 8-corner
+# trilinear gather needs 2; both share one copy, so 2 is used throughout.
+VOLUME_PAD = 2
+_DEVICE_LOCK = threading.Lock()
 
 
 def available_gpu_devices():
@@ -138,12 +150,71 @@ def _plane_rows(a1_init, a2_init, b, c):
     return height, width, row_a1, row_dir, row_limit, offset_floor.astype(np.int64), round_mode
 
 
+def uses_grid_sample(device_name):
+    """True if trilinear runs through ``grid_sample`` (3-D is missing on MPS)."""
+    return device_name != "mps"
+
+
+def device_volume_nbytes(shape, device_name, itemsize=1):
+    """Most device memory a :class:`DeviceVolume` of ``shape`` can occupy, in bytes.
+
+    Includes the float32 copy that ``grid_sample`` needs on cpu/cuda.
+    """
+    voxels = math.prod(int(s) + 2 * VOLUME_PAD for s in shape)
+    extra = 4 if uses_grid_sample(device_name) and itemsize != 4 else 0
+    return voxels * (itemsize + extra)
+
+
+class DeviceVolume:
+    """One zero-padded volume on a torch device, shareable between projectors.
+
+    uint8 volumes are stored as uint8; any other dtype is stored as float32.
+    The zero border lets samplers clamp out-of-volume indices instead of
+    masking them.
+    """
+
+    def __init__(self, volume, device="auto"):
+        if not TORCH_AVAILABLE:
+            raise RuntimeError("PyTorch is not installed.")
+        self.device_name = select_device(device)
+        self.device = torch.device(self.device_name)
+        volume = np.asarray(volume)
+        self.shape = tuple(int(s) for s in volume.shape)
+        dtype = np.uint8 if volume.dtype == np.uint8 else np.float32
+        padded = np.zeros([s + 2 * VOLUME_PAD for s in self.shape], dtype=dtype)
+        padded[(slice(VOLUME_PAD, -VOLUME_PAD),) * 3] = volume
+        self.padded_shape = padded.shape
+        with _DEVICE_LOCK:
+            self.flat = torch.from_numpy(padded).to(self.device).reshape(-1)
+        self._float_grid = None
+
+    def float_grid(self):
+        """float32 ``(1, 1, D, H, W)`` tensor for ``grid_sample``, built on first use.
+
+        Call with the device lock held (as :class:`TorchProjector` does).
+        """
+        if self._float_grid is None:
+            self._float_grid = self.flat.to(torch.float32).reshape(1, 1, *self.padded_shape)
+        return self._float_grid
+
+    @property
+    def nbytes(self):
+        """Device memory currently held, in bytes."""
+        total = self.flat.numel() * self.flat.element_size()
+        if self._float_grid is not None and self._float_grid.data_ptr() != self.flat.data_ptr():
+            total += self._float_grid.numel() * 4
+        return total
+
+
 class TorchProjector:
     """Projects cutting planes through a volume kept resident on a torch device.
 
     Create once per volume so the volume is uploaded to the device only once.
     Prefer :meth:`project_iter` / :meth:`project_batch` for many planes: they
     project whole chunks of planes per device pass with a single copy back.
+
+    ``volume`` is a numpy array, or a :class:`DeviceVolume` to share one device
+    copy between projectors (``device`` is then taken from it).
     """
 
     def __init__(self, volume, device="auto", interpolation="nearest", max_samples=DEFAULT_MAX_SAMPLES):
@@ -151,25 +222,19 @@ class TorchProjector:
             raise RuntimeError("PyTorch is not installed.")
         if interpolation not in INTERPOLATION_MODES:
             raise ValueError(f"interpolation must be one of {INTERPOLATION_MODES}")
-        self.device_name = select_device(device)
-        self.device = torch.device(self.device_name)
+        if not isinstance(volume, DeviceVolume):
+            volume = DeviceVolume(volume, device)
+        self.device_volume = volume
+        self.device_name = volume.device_name
+        self.device = volume.device
         self.interpolation = interpolation
         self.max_samples = int(max_samples)
         # MPS has no float64; everywhere else use float64 for exact Numba parity.
         self.dtype = torch.float32 if self.device_name == "mps" else torch.float64
-
-        volume = np.ascontiguousarray(volume)
-        self.shape = tuple(int(s) for s in volume.shape)
-        self.volume = torch.as_tensor(volume, dtype=torch.float32, device=self.device)
-        # Zero-padded copy: out-of-volume samples are clamped into the zero
-        # border instead of being masked (fewer full-size passes per sample).
-        # Nearest needs 1 voxel of padding, trilinear 2 (8-corner gather) and
-        # always has >= 3 voxels per axis for grid_sample's normalisation.
-        self._pad = 1 if interpolation == "nearest" else 2
-        self._padded = F.pad(self.volume[None, None], (self._pad,) * 6)
-        self._padded_shape = tuple(int(s) for s in self._padded.shape[2:])
-        self._padded_flat = self._padded.reshape(-1)
-        self._use_grid_sample = self.device_name != "mps"
+        self.shape = volume.shape
+        self._padded_shape = volume.padded_shape
+        self._padded_flat = volume.flat
+        self._use_grid_sample = uses_grid_sample(self.device_name)
         # float32 index arithmetic is exact only below 2**24 elements.
         self._f32_index = self.device_name == "mps" and self._padded_flat.numel() < (1 << 24)
 
@@ -191,13 +256,13 @@ class TorchProjector:
     def _sample_nearest(self, pos):
         if self._f32_index:
             dx, dy, dz = self._padded_shape
-            idx = self._flat_index_f32(_round_half_even(pos) + self._pad, (dx - 1, dy - 1, dz - 1))
+            idx = self._flat_index_f32(_round_half_even(pos) + VOLUME_PAD, (dx - 1, dy - 1, dz - 1))
             return self._padded_flat[idx]
-        idx = (_round_half_even(pos) + self._pad).to(torch.int64)
+        idx = (_round_half_even(pos) + VOLUME_PAD).to(torch.int64)
         return self._padded_flat[self._flat_index(idx[..., 0], idx[..., 1], idx[..., 2])]
 
     def _sample_trilinear(self, pos):
-        pos = (pos + self._pad).to(torch.float32)  # coordinates in the padded volume
+        pos = (pos + VOLUME_PAD).to(torch.float32)  # coordinates in the padded volume
         if self._use_grid_sample:
             return self._trilinear_grid_sample(pos)
         return self._trilinear_gather(pos)
@@ -207,7 +272,7 @@ class TorchProjector:
         norm = pos / (dims - 1) * 2.0 - 1.0  # align_corners=True normalisation
         # grid's last dim is (x, y, z) = (W, H, D) = volume axes (2, 1, 0).
         grid = norm.flip(-1).reshape(1, 1, -1, 1, 3)
-        out = F.grid_sample(self._padded, grid, mode="bilinear", padding_mode="zeros", align_corners=True)
+        out = F.grid_sample(self.device_volume.float_grid(), grid, mode="bilinear", padding_mode="zeros", align_corners=True)
         return out.reshape(pos.shape[:-1])
 
     def _trilinear_gather(self, pos):
@@ -263,6 +328,10 @@ class TorchProjector:
 
     def _project_chunk(self, chunk):
         """Project a chunk of planes in one device pass; returns host frames."""
+        with _DEVICE_LOCK:
+            return self._project_chunk_locked(chunk)
+
+    def _project_chunk_locked(self, chunk):
         floats, ints, shapes = [], [], []
         out_size = 0
         for _, (height, width, row_a1, row_dir, row_limit, offset_floor, round_mode) in chunk:
@@ -367,6 +436,13 @@ class Projector:
 
     def project_batch(self, planes):
         return list(self.project_iter(planes))
+
+
+def release_device_cache():
+    """Return freed device memory to the system (after dropping a volume)."""
+    with _DEVICE_LOCK:
+        for name in available_gpu_devices():
+            getattr(torch, name).empty_cache()
 
 
 def project_plane_gpu(volume, a1, a2, b, c, interpolation="nearest", device="auto"):

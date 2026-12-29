@@ -63,6 +63,11 @@ def upscale_for_display(img, target=512):
 
 
 # ----------------------------------------------------------------------------- data
+def sample_csv_name(volume_name):
+    """File name of the planes CSV that belongs to a sample volume in ``data/``."""
+    return {"MRHead_1": "head.csv"}.get(volume_name, f"{volume_name}.csv")
+
+
 def split_valid_planes(planes):
     """Return ``(valid_planes, invalid_indices)`` using the geometry check."""
     valid, invalid = [], []

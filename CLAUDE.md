@@ -3,7 +3,9 @@
 ## Project Overview
 This is a 3D medical volume slicing and projection pipeline built in Python (`numpy`, `pynrrd`, `opencv-python`, `numba`). It loads `.nrrd` 3D volumes, parses cutting-plane trajectories from `.csv`, projects 2D slices, and exports `.mp4` videos.
 
-We are upgrading this project on branch `feature/v2-gpu-ui` (developing on macOS Apple Silicon inside `.venv`) to add modular architecture, cross-platform GPU acceleration (Apple Metal `mps` / NVIDIA `cuda` / Numba CPU fallback), trilinear interpolation, benchmarking, and an interactive Streamlit web UI.
+v2 (merged to `main`, developed on macOS Apple Silicon inside `.venv`) added modular architecture, cross-platform GPU acceleration (Apple Metal `mps` / NVIDIA `cuda` / Numba CPU fallback), trilinear interpolation, benchmarking, and an interactive Streamlit web UI.
+
+v3 is developed on branch `feature/v3-server`. It adds a multi-client server with a QR-code phone client, a live load dashboard, a measured capacity report and a cloud-scaling design (design only, no deployment). Background: `professor_expansion_guidelines.md`.
 
 ---
 
@@ -13,6 +15,8 @@ We are upgrading this project on branch `feature/v2-gpu-ui` (developing on macOS
 3. **Test Gate:** Always run `python3 -m pytest -v` inside `.venv` after making changes. Every phase must end with 100% passing tests.
 4. **Git Hygiene:** Never stage or commit `.nrrd`, `.mp4`, `data/`, or `.venv/` files. (Note: the sample `data/` files predate this rule and are already tracked; do not add new ones.)
 5. **One Phase at a Time:** Only implement the phase explicitly requested by the user. Do not jump ahead to later phases.
+6. **Thread Safety:** Never call `_project_plane_numba` directly; concurrent calls abort the process. Use `project_plane_kernel`, which holds the lock.
+7. **4-Point Row Order:** `a1, a2, b, c`, as defined by the assignment PDF (Q&A #1). Do not change it.
 
 ---
 
@@ -23,9 +27,10 @@ I2SE_Ex1/
 ├── app.py                      # Streamlit web UI (3D/2D synced views, controls, MP4 export)
 ├── benchmark.py                # CLI benchmark: Numba CPU vs. PyTorch GPU per-frame/batched (FPS & quality)
 ├── requirements.txt            # Project dependencies
+├── requirements-server.txt     # Extra dependencies of server/ only
 ├── README.md                   # Documentation, setup, screenshots, benchmark results
-├── SRS.md                      # Software Requirements Specification (v2)
-├── SDD.md                      # Software Design Document (v2 architecture, validation pipeline, GPU batching)
+├── SRS.md                      # Software Requirements Specification
+├── SDD.md                      # Software Design Document (engine, validation, batching, server, capacity model, cloud design)
 ├── PROJECT_SUMMARY.md          # Engineering retrospective
 ├── CLAUDE.md                   # This file
 ├── benchmark_results/          # Committed nearest-vs-trilinear comparison PNGs (used by README)
@@ -33,11 +38,27 @@ I2SE_Ex1/
 │   ├── __init__.py
 │   ├── io_utils.py             # parse_csv_planes(), parse_csv_planes_detailed() (records skipped rows), normalize_volume_to_uint8(), load_nrrd_volume()
 │   ├── geometry.py             # validate_plane_geometry() (native bool), plane_geometry_error() (reason)
-│   ├── projection_cpu.py       # Numba project_plane_kernel() (CPU reference)
-│   ├── projection_gpu.py       # PyTorch engine (mps / cuda / cpu, nearest & trilinear, batched project_iter/project_batch)
+│   ├── projection_cpu.py       # Numba project_plane_kernel() (CPU reference, locked: safe from any thread)
+│   ├── projection_gpu.py       # PyTorch engine (mps / cuda / cpu, nearest & trilinear, batched project_iter/project_batch), shared uint8 DeviceVolume
+│   ├── volume_store.py         # VolumeStore: hot volumes with a memory budget and LRU eviction
 │   ├── pipeline.py             # load_valid_planes() -> PlaneReport, run_pipeline(), filter_valid_planes()
 │   ├── video.py                # StreamingVideoWriter (constant memory, gray or BGR frames, cv2.flip)
 │   └── viewer.py               # Streamlit-independent UI helpers (window/level, colormaps, 3D scene, export_mp4)
+├── docs/
+│   ├── presentation.html       # six slides, self-contained; prints to PDF
+│   ├── DEMO_RUNBOOK.md         # demo commands, rehearsal checklist, backup video
+│   ├── images/                 # dashboard screenshot used by README
+│   └── capacity/               # CAPACITY.md (report), steps.csv and results.json (raw data)
+├── server/                     # Multi-client server: python3 -m server [--host H] [--port P]
+│   ├── __main__.py             # CLI: preload data/, print the QR code, run uvicorn
+│   ├── app.py                  # FastAPI app: phone page, /join (QR), /dashboard, /healthz, /ws
+│   ├── metrics.py              # LoadMonitor: one load sample per second, shared by all dashboards
+│   ├── scheduler.py            # RenderScheduler: CPU nearest + GPU trilinear threads, newest request wins
+│   ├── loadgen.py              # simulated phones: python3 -m server.loadgen
+│   ├── capacity.py             # capacity sweep: python3 -m server.capacity
+│   ├── capacity_report.py      # writes docs/capacity/CAPACITY.md from the results
+│   ├── network.py              # LAN address detection and QR code
+│   └── static/                 # index.html (phone client), join.html (QR page), dashboard.html
 └── tests/
     ├── conftest.py             # puts the repo root on sys.path
     ├── test_ex0.py             # original v1 tests (self-contained copy of v1 code)
@@ -45,8 +66,12 @@ I2SE_Ex1/
     ├── test_phase1_refactor.py
     ├── test_validation_reporting.py  # non-isosceles triangles rejected; 5-point/unreadable rows reported
     ├── test_gpu_parity.py      # CPU vs. GPU parity, trilinear accuracy, batching
+    ├── test_concurrency.py     # many threads rendering at once, shared device volume
+    ├── test_volume_store.py    # budget, LRU, pinning, concurrent loads
     ├── test_benchmark.py
     ├── test_viewer.py
+    ├── test_loadgen.py         # load generator, capacity arithmetic and report
+    ├── test_server.py          # scheduler, LAN address, live WebSocket clients (skips without server deps)
     └── test_app.py             # headless Streamlit AppTest
 ```
 
@@ -54,7 +79,7 @@ I2SE_Ex1/
 
 ## Phased Execution Plan
 
-Status: Phases 1–5 (including 3.5) are complete.
+Status: Phases 1–9 (including 3.5) are complete. Phase 10: documents are written; the rehearsal on the demo network and the backup video are still open.
 
 ### Phase 1: Modular Refactor (Zero-Regression) — done
 - Split `Ex0.py` into `src/io_utils.py`, `src/geometry.py`, `src/projection_cpu.py`, and `src/video.py`.
@@ -94,3 +119,30 @@ Status: Phases 1–5 (including 3.5) are complete.
 ### Phase 5: Documentation & Final Audit — done
 - Update `README.md` with the new architecture, setup instructions, usage examples, and benchmark results.
 - Run `python3 -m pytest -v` and verify `git status` is clean of data/video artifacts.
+
+### Phase 6: Safe Shared Engine — done
+- Process-wide lock inside `project_plane_kernel` (Numba's `workqueue` layer aborts on concurrent calls); per-chunk device lock in the PyTorch engine.
+- `DeviceVolume`: one zero-padded uint8 device copy shared by nearest and trilinear projectors.
+- `src/volume_store.py`: `VolumeStore` with catalogue, memory budget, pinning and LRU eviction.
+- **Gate:** all earlier tests pass unchanged, plus a concurrency test that crashes on the v2 code.
+
+### Phase 7: Multi-Client Server & Phone Client — done
+- `server/`: one FastAPI process with WebSockets, separate from Streamlit. Extra dependencies go in `requirements-server.txt`; server tests skip if they are missing.
+- Newest request wins: one pending slot per client. Two render threads: CPU (Numba nearest) and GPU (trilinear, small batches, max 4 for 500³ volumes).
+- Phone page (static HTML): volume picker, slice slider, image, **nearest by default with a trilinear toggle**. Clients send only a volume id, slice index and mode; no uploads. JPEG quality 80.
+- QR code with the LAN address.
+- **Gate:** several clients view different volumes at the same time; full suite passes.
+
+### Phase 8: Live Load Dashboard — done
+- `/dashboard`: active clients, requests/s, p50/p95 latency, busy % per render thread, memory use, volumes in use. Label busy % as render-thread load, not GPU utilization.
+- **Gate:** numbers agree with a load test.
+
+### Phase 9: Load Generator & Capacity Report — done
+- `python3 -m server.loadgen --clients N --fps M [--trilinear-ratio 0.2] [--ramp 20]`, easy to launch live next to real phones.
+- `python3 -m server.capacity` repeats the sweep (about 6 minutes, on an otherwise idle computer) and rewrites `docs/capacity/`.
+- Capacity report: maximum resident volumes and concurrent clients (compute vs. 1 and 10 Gbps), from measured server throughput.
+- **Gate:** measured limits replace the calculated ones.
+
+### Phase 10: Demo & Documentation
+- Update `SDD.md` (server, capacity model, cloud design), `SRS.md`, `README.md` ("Run the live demo"); about six slides; backup video of the load test.
+- **Gate:** full rehearsal on the demo network.

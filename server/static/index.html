@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0d1014">
+<title>Volume Slicer</title>
+<style>
+  :root { --bg: #0d1014; --panel: #1a2027; --line: #333d48; --text: #eef2f5; --muted: #9caab7;
+          --accent: #ffb454; --good: #5fd39a; --bad: #ff8a7a; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; overflow: hidden; overscroll-behavior: none; }
+  body { display: flex; flex-direction: column; background: var(--bg); color: var(--text);
+         font: 16px/1.35 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+         padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+         height: 100dvh; -webkit-tap-highlight-color: transparent; }
+  header { display: flex; align-items: center; gap: 12px; padding: 10px 16px; }
+  select { flex: 1; min-width: 0; text-overflow: ellipsis; height: 48px; padding: 0 12px; font: inherit; font-weight: 600; color: var(--text);
+           background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+  #badge { flex: none; min-width: 84px; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums;
+           color: var(--muted); }
+  #badge.live { color: var(--good); }
+  #badge.down { color: var(--bad); }
+  main { flex: 1; min-height: 0; position: relative; background: #000; }
+  /* Show real pixels: browser smoothing would hide nearest vs. trilinear. */
+  #slice { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; image-rendering: pixelated; }
+  #slice:not([src]) { visibility: hidden; }
+  #note { position: absolute; left: 16px; right: 16px; bottom: 12px; margin: 0; text-align: center; color: var(--bad); }
+  footer { padding: 12px 16px 16px; }
+  #position { display: block; text-align: center; font-variant-numeric: tabular-nums; }
+  #position small { color: var(--muted); font-size: 14px; }
+  .scrub { display: flex; align-items: center; gap: 6px; }
+  .scrub button { flex: none; width: 48px; height: 48px; font-size: 26px; line-height: 1; color: var(--text);
+                  background: none; border: 0; border-radius: 10px; touch-action: manipulation; }
+  .scrub button:active { background: var(--panel); }
+  input[type=range] { flex: 1; min-width: 0; height: 56px; margin: 0; background: none; touch-action: none;
+                      -webkit-appearance: none; appearance: none; }
+  input[type=range]::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: var(--line); }
+  input[type=range]::-moz-range-track { height: 6px; border-radius: 3px; background: var(--line); }
+  input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 34px; height: 34px; margin-top: -14px;
+                                            border: 0; border-radius: 50%; background: var(--accent); }
+  input[type=range]::-moz-range-thumb { width: 34px; height: 34px; border: 0; border-radius: 50%; background: var(--accent); }
+  fieldset { display: flex; margin: 8px 0 0; padding: 3px; border: 1px solid var(--line); border-radius: 12px; }
+  fieldset label { flex: 1; position: relative; }
+  fieldset input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; margin: 0; }
+  fieldset span { display: block; padding: 11px 0; text-align: center; border-radius: 9px; color: var(--muted); }
+  fieldset input:checked + span { background: var(--accent); color: #201400; font-weight: 600; }
+  :focus-visible, fieldset input:focus-visible + span { outline: 3px solid var(--text); outline-offset: 2px; }
+  .hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  @media (orientation: landscape) and (max-height: 520px) {
+    body { display: grid; grid-template: auto 1fr / 1fr minmax(300px, 40%); }
+    main { grid-area: 1 / 1 / 3 / 2; }
+    header { grid-area: 1 / 2; }
+    footer { grid-area: 2 / 2; align-self: end; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <select id="volume" aria-label="Volume" disabled></select>
+  <output id="badge" aria-label="Latency" title="Round trip from request to image">connecting</output>
+</header>
+<main>
+  <img id="slice" alt="Current slice">
+  <p id="note" role="status"></p>
+</main>
+<footer>
+  <label id="position" for="index">Slice</label>
+  <div class="scrub">
+    <button id="prev" aria-label="Previous slice">&minus;</button>
+    <input id="index" type="range" min="0" max="0" value="0" step="1" disabled>
+    <button id="next" aria-label="Next slice">+</button>
+  </div>
+  <fieldset>
+    <legend class="hidden">Interpolation</legend>
+    <label><input type="radio" name="mode" value="nearest" checked autocomplete="off"><span>Nearest</span></label>
+    <label><input type="radio" name="mode" value="trilinear" autocomplete="off"><span>Trilinear</span></label>
+  </fieldset>
+</footer>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const REPLY_TIMEOUT = 2000, REPORT_DELAY = 300;
+let ws = null, volumes = [], seq = 0;
+let waiting = null;      // {seq, sent, timer}: at most one request is on its way
+let changed = false;     // the controls moved while waiting
+let latency = null, retry = 500;
+let report = null, reportTimer = 0;   // last measured round trip, for the server's load dashboard
+
+const mode = () => document.querySelector("input[name=mode]:checked").value;
+const prettify = id => id.replace(/_\d+$/, "").replace(/_/g, " ").replace(/^./, c => c.toUpperCase());
+
+function badge(text, state) { $("badge").textContent = text; $("badge").className = state || ""; }
+function showPosition() {
+  $("position").innerHTML = `Slice ${+$("index").value + 1} <small>of ${+$("index").max + 1}</small>`;
+}
+
+// The round trip travels with the next request, or alone if none follows soon.
+function measured(ms) {
+  if (document.hidden) return;   // a sleeping phone is not a slow network
+  report = Math.round(Math.min(ms, 60000) * 10) / 10;
+  clearTimeout(reportTimer);
+  reportTimer = setTimeout(() => {
+    if (report !== null && ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ rtt: report }));
+    report = null;
+  }, REPORT_DELAY);
+}
+
+// One request at a time: the next one leaves when the image arrives and always
+// carries the latest slider position, so the picture follows the finger.
+function request() {
+  showPosition();
+  if (!ws || ws.readyState !== WebSocket.OPEN || !volumes.length) return;
+  if (waiting) { changed = true; return; }
+  changed = false;
+  seq += 1;
+  waiting = { seq, sent: performance.now(), timer: setTimeout(() => { measured(REPLY_TIMEOUT); settle(); }, REPLY_TIMEOUT) };
+  ws.send(JSON.stringify({ seq, volume: $("volume").value, index: +$("index").value, mode: mode(),
+                           ...(report !== null && { rtt: report }) }));
+  report = null;
+}
+function settle() {
+  if (waiting) clearTimeout(waiting.timer);
+  waiting = null;
+  if (changed) request();
+}
+
+function onFrame(buffer) {
+  const reply = new DataView(buffer).getUint32(0, true);
+  const url = URL.createObjectURL(new Blob([new Uint8Array(buffer, 8)], { type: "image/jpeg" }));
+  const img = $("slice"), old = img.src;
+  img.src = url;
+  if (old) setTimeout(() => URL.revokeObjectURL(old), 1000);
+  $("note").textContent = "";
+  if (waiting && reply === waiting.seq) {
+    const ms = performance.now() - waiting.sent;
+    measured(ms);
+    latency = latency === null ? ms : 0.7 * latency + 0.3 * ms;
+    badge(`${latency < 10 ? latency.toFixed(1) : Math.round(latency)} ms`, "live");
+    settle();
+  }
+}
+
+function pickVolume(index) {
+  const volume = volumes.find(v => v.id === $("volume").value);
+  $("index").max = volume.planes - 1;
+  $("index").value = index ?? Math.floor(volume.planes / 2);
+  latency = null;
+  request();
+}
+
+function onHello(message) {
+  const previous = $("volume").value, index = +$("index").value;
+  volumes = message.volumes;
+  $("volume").replaceChildren(...volumes.map(v => new Option(`${prettify(v.id)} (${v.shape.join("×")})`, v.id)));
+  const keep = volumes.some(v => v.id === previous);   // a reconnect keeps the user's place
+  $("volume").value = keep ? previous : message.start;
+  $("volume").disabled = $("index").disabled = false;
+  pickVolume(keep ? index : undefined);
+}
+
+function connect() {
+  const socket = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
+  ws = socket;
+  socket.binaryType = "arraybuffer";
+  socket.onmessage = event => {
+    retry = 500;
+    if (typeof event.data !== "string") return onFrame(event.data);
+    const message = JSON.parse(event.data);
+    if (message.type === "hello") onHello(message);
+    else if (message.type === "error") { $("note").textContent = message.message; settle(); }
+  };
+  socket.onclose = event => {
+    if (waiting) clearTimeout(waiting.timer);
+    waiting = null; latency = null;
+    badge(event.code === 1013 ? "server full" : "reconnecting", "down");
+    setTimeout(connect, retry + Math.random() * 300);
+    retry = Math.min(retry * 1.7, 4000);
+  };
+}
+
+$("volume").onchange = () => pickVolume();
+$("index").oninput = request;
+for (const [id, step] of [["prev", -1], ["next", 1]])
+  $(id).onclick = () => { $("index").value = +$("index").value + step; request(); };
+for (const input of document.querySelectorAll("input[name=mode]"))
+  input.onchange = () => { latency = null; request(); };
+connect();
+</script>
+</body>
+</html>
