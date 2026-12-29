@@ -1,9 +1,11 @@
-# `I2SE_Ex1` v2 — Project Summary & Engineering Retrospective
+# `I2SE_Ex1` v2 and v3 — Project Summary & Engineering Retrospective
 
 ## Executive Summary
-Over five structured phases—plus a critical mid-project optimization (**Phase 3.5**)—we transformed a single-file medical image slicing script (`Ex0.py`) into a modular, cross-platform, GPU-accelerated 3D volume slicing platform with an interactive web UI and **269 passing automated tests**.
+Over five structured phases—plus a critical mid-project optimization (**Phase 3.5**)—we transformed a single-file medical image slicing script (`Ex0.py`) into version 2: a modular, cross-platform, GPU-accelerated 3D volume slicing platform with an interactive web UI and **269 passing automated tests**.
 
 While every phase added major capabilities, the defining engineering lesson of this project came from **Phase 3.5**: proving through empirical benchmarking that naive GPU acceleration can be *slower* than an optimized CPU kernel, diagnosing the exact synchronization bottleneck, and engineering a batched GPU pipeline that delivered up to a **$10\times$ speedup**.
+
+Version 3 (Phases 6–10) then turned this single-user platform into a **multi-client server**. Phones join by QR code, a dashboard shows the load live, and a measured capacity report states what one machine can serve: **190 clients** at 10 slices per second each. The suite has grown to **375 tests**. See [Version 3](#version-3-from-one-user-to-many-phases-610).
 
 ---
 
@@ -89,10 +91,46 @@ Phase 3.5 turned a simple feature upgrade into a genuine systems-engineering res
 
 ---
 
+## Version 3: From One User to Many (Phases 6–10)
+
+### Phase 6: Safe Shared Engine (`289 tests`)
+* **Found a crash that v2 never showed.** Eight threads calling the Numba kernel at once abort the whole Python process, because Numba's default threading layer does not allow concurrent parallel calls. A process-wide lock inside `project_plane_kernel` fixes it for every caller, and the new concurrency test does crash on the v2 code.
+* **Cut GPU memory for the 500³ volume from about 2,018 MB to 128 MB** for both interpolation modes. All projectors share one `uint8` copy instead of keeping float32 copies of their own. The output is unchanged.
+* Added `VolumeStore`, which keeps many volumes ready within a memory budget and evicts the least recently used one.
+
+### Phase 7: Multi-Client Server and Phone Client (`328 tests`)
+* One FastAPI process with WebSockets and two render threads: Numba for nearest, PyTorch for batched trilinear.
+* **Newest request wins.** Each client has one waiting request, so fast scrubbing never builds a backlog.
+* A phone page that works offline, and a QR code with an automatically detected address. A browser check caught that the QR code was cropped and could not be scanned.
+
+### Phase 8: Live Load Dashboard (`341 tests`)
+* Clients, slices per second, round trip, thread busy %, memory and load per volume. Phones measure the round trip themselves, so it includes the network.
+* The figures agreed with the clients' own counts, and five viewers caused no measurable slowdown.
+
+### Phase 9: Load Generator and Capacity Report (`375 tests`)
+* `server.loadgen` simulates phones, and `server.capacity` searches for the largest number that still meets the service level (p95 of at most 100 ms, at most 5% dropped).
+* **Result:** 190 clients in the mixed load. A 1 Gbps link would carry 972, so rendering is the limit. Details are in the [capacity report](docs/capacity/CAPACITY.md).
+* **Found before the demo:** macOS terminals allow only 256 open files per process, which would have stopped the server near its limit of 250 clients. It now raises that limit when it starts.
+* **Two measurement errors caught by checking odd results.** Worker processes started later and later because `time.monotonic()` starts at zero in each process on this Python version. A memory check was too high by exactly one volume because the check itself still held a reference to it.
+
+### Phase 10: Documentation and Demo
+* Updated the [SRS](SRS.md), [SDD](SDD.md) and [README](README.md), including a [cloud-scaling design](SDD.md#15-cloud-scaling-design) (design only).
+* Added a six-slide [presentation](docs/presentation.html) and a [demo runbook](docs/DEMO_RUNBOOK.md).
+
+### What v3 taught us
+* **The fastest engine depends on the job.** The Phase 3.5 result decided the server design: Numba for nearest, the GPU for trilinear, each on its own thread.
+* **A limit is only useful with its conditions.** "190 clients" means little without the workload, the service level and the fact that the clients ran on the same computer.
+* **Look at the running product.** The cropped QR code passed every automated test at that time.
+
+---
+
 ## Final Project Snapshot
-* **Branch:** `main` (synced with `origin/main`)
-* **Test Suite:** **269 passed, 0 failed** (`python3 -m pytest -v`)
+* **Branch:** `feature/v3-server` (v2 is on `main`)
+* **Test Suite:** **375 passed, 0 failed** (`python3 -m pytest -v`)
 * **Entry Points:**
   * CLI: `python3 Ex0.py <file.nrrd> <file.csv> <file.mp4>`
   * Web UI: `streamlit run app.py`
   * Benchmarks: `python3 benchmark.py <file.nrrd> <file.csv>`
+  * Multi-client server: `python3 -m server`
+  * Load generator: `python3 -m server.loadgen --clients 130 --fps 10 --ramp 30`
+  * Capacity sweep: `python3 -m server.capacity`

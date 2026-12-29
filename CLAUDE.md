@@ -29,8 +29,8 @@ I2SE_Ex1/
 ├── requirements.txt            # Project dependencies
 ├── requirements-server.txt     # Extra dependencies of server/ only
 ├── README.md                   # Documentation, setup, screenshots, benchmark results
-├── SRS.md                      # Software Requirements Specification (v2)
-├── SDD.md                      # Software Design Document (v2 architecture, validation pipeline, GPU batching)
+├── SRS.md                      # Software Requirements Specification
+├── SDD.md                      # Software Design Document (engine, validation, batching, server, capacity model, cloud design)
 ├── PROJECT_SUMMARY.md          # Engineering retrospective
 ├── CLAUDE.md                   # This file
 ├── benchmark_results/          # Committed nearest-vs-trilinear comparison PNGs (used by README)
@@ -44,7 +44,11 @@ I2SE_Ex1/
 │   ├── pipeline.py             # load_valid_planes() -> PlaneReport, run_pipeline(), filter_valid_planes()
 │   ├── video.py                # StreamingVideoWriter (constant memory, gray or BGR frames, cv2.flip)
 │   └── viewer.py               # Streamlit-independent UI helpers (window/level, colormaps, 3D scene, export_mp4)
-├── docs/capacity/              # CAPACITY.md (report), steps.csv and results.json (raw data)
+├── docs/
+│   ├── presentation.html       # six slides, self-contained; prints to PDF
+│   ├── DEMO_RUNBOOK.md         # demo commands, rehearsal checklist, backup video
+│   ├── images/                 # dashboard screenshot used by README
+│   └── capacity/               # CAPACITY.md (report), steps.csv and results.json (raw data)
 ├── server/                     # Multi-client server: python3 -m server [--host H] [--port P]
 │   ├── __main__.py             # CLI: preload data/, print the QR code, run uvicorn
 │   ├── app.py                  # FastAPI app: phone page, /join (QR), /dashboard, /healthz, /ws
@@ -75,7 +79,7 @@ I2SE_Ex1/
 
 ## Phased Execution Plan
 
-Status: Phases 1–9 (including 3.5) are complete. Next: Phase 10.
+Status: Phases 1–9 (including 3.5) are complete. Phase 10: documents are written; the rehearsal on the demo network and the backup video are still open.
 
 ### Phase 1: Modular Refactor (Zero-Regression) — done
 - Split `Ex0.py` into `src/io_utils.py`, `src/geometry.py`, `src/projection_cpu.py`, and `src/video.py`.
