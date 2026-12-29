@@ -1,8 +1,9 @@
-"""Interactive Streamlit viewer for the volume slicing pipeline.
+"""Interactive Streamlit viewer for the volume slicing pipeline (v3).
 
 Run with:  streamlit run app.py
 """
 
+import math
 import os
 import tempfile
 import time
@@ -14,25 +15,28 @@ import plotly.graph_objects as go
 import streamlit as st
 
 import benchmark
+from components.voxel_viewport import build_viewport_payload, voxel_viewport
 from src import projection_gpu as pg
+from src.geometry import plane_centroid, plane_normal, scale_plane
 from src.projection_gpu import Projector
 from src.viewer import (
     CHART_BLUE,
     COLORMAPS,
-    build_scene_figure,
     export_mp4,
+    load_plane_report,
     load_volume_bytes,
     load_volume_path,
-    load_plane_report,
     skipped_rows_table,
     style_frame,
     upscale_for_display,
 )
+from src.voxel_mesh import extract_surface_voxels
 
 ROOT = Path(__file__).resolve().parent
 DATA_DIR = ROOT / "data"
 DEFAULT_DATASET = "onion"
 CSV_FOR_VOLUME = {"MRHead_1": "head.csv"}  # sample volumes whose CSV has another name
+DEFAULT_MAX_VOXELS = 150_000
 
 st.set_page_config(page_title="Volume Slicer", page_icon=":material/view_in_ar:", layout="wide")
 
@@ -57,8 +61,36 @@ def get_projector(volume_key, backend, interpolation, _volume):
     return Projector(_volume, backend=backend, interpolation=interpolation)
 
 
+@st.cache_resource(show_spinner=False)
+def get_voxel_surface(
+    mesh_key,
+    _volume,
+    threshold,
+    max_voxels,
+    slice_plane,
+    viewer_eye,
+    flip_cut_side,
+):
+    """Extract and cache discrete surface voxels (plus cut-face cap in Slice Mode)."""
+    return extract_surface_voxels(
+        _volume,
+        threshold=threshold,
+        max_voxels=max_voxels,
+        slice_plane=slice_plane,
+        viewer_eye=viewer_eye,
+        flip_side=flip_cut_side,
+    )
+
+
 def _path_key(path):
     return f"{path}:{os.path.getmtime(path)}"
+
+
+def _default_camera_eye(volume_shape):
+    sx, sy, sz = (float(s) for s in volume_shape)
+    cx, cy, cz = (sx - 1.0) * 0.5, (sy - 1.0) * 0.5, (sz - 1.0) * 0.5
+    diag = math.sqrt(sx * sx + sy * sy + sz * sz)
+    return np.array([cx + diag * 0.95, cy + diag * 0.85, cz + diag * 0.55], dtype=np.float64)
 
 
 def sample_files():
@@ -124,8 +156,41 @@ def choose_controls(n_planes):
     level = st.sidebar.slider("Level (centre)", 0, 255, 128, key="level")
     colormap = st.sidebar.selectbox("Colormap", list(COLORMAPS), key="colormap")
     flip = st.sidebar.toggle("Flip horizontally (match video export)", value=True, key="flip")
-    return dict(index=index, backend=backend, interpolation=interpolation,
-                window=window, level=level, colormap=colormap, flip=flip)
+
+    st.sidebar.header("3D Voxel View")
+    voxel_threshold = st.sidebar.slider(
+        "Voxel visibility threshold", 1, 250, 30, key="voxel_threshold",
+        help="Hide background voxels below this intensity so internal and outer structure read crisply.")
+    model_opacity = st.sidebar.slider(
+        "Model opacity", 0.20, 1.00, 1.00, step=0.05, key="model_opacity",
+        help="Lower opacity to ghost the voxel shell and inspect internal features and the cutting plane.")
+    slice_mode = st.sidebar.toggle(
+        "Slice Mode (3D cutout)", value=False, key="slice_mode",
+        help="Remove voxels on the viewer side of the active plane and tint the exposed cross-section.")
+    flip_cut_side = st.sidebar.toggle(
+        "Flip cut side", value=False, disabled=not slice_mode, key="flip_cut_side")
+    show_extending_box = st.sidebar.toggle(
+        "Fixed-size extending X-ray box", value=True, key="show_extending_box",
+        help="Reference frame anchored strictly to volume size; never scales when resizing the plane.")
+    plane_scale = st.sidebar.slider(
+        "Cutting plane scale", 0.20, 2.00, 1.00, step=0.05, key="plane_scale",
+        help="Scale the active cutting plane around its centroid (extending reference box stays fixed).")
+
+    return dict(
+        index=index,
+        backend=backend,
+        interpolation=interpolation,
+        window=window,
+        level=level,
+        colormap=colormap,
+        flip=flip,
+        voxel_threshold=voxel_threshold,
+        model_opacity=model_opacity,
+        slice_mode=slice_mode,
+        flip_cut_side=flip_cut_side,
+        show_extending_box=show_extending_box,
+        plane_scale=plane_scale,
+    )
 
 
 def resolve_projector(volume_key, volume, backend, interpolation):
@@ -137,24 +202,95 @@ def resolve_projector(volume_key, volume, backend, interpolation):
 
 
 # ----------------------------------------------------------------------------- tabs
-def viewer_tab(volume, planes, projector, ctl):
-    plane = planes[ctl["index"]]
+def viewer_tab(volume_key, volume, planes, projector, ctl):
+    base_plane = planes[ctl["index"]]
+    active_plane = (
+        scale_plane(base_plane, ctl["plane_scale"])
+        if not math.isclose(ctl["plane_scale"], 1.0, abs_tol=1e-6)
+        else base_plane
+    )
+
     start = time.perf_counter()
-    frame = projector.project(*plane)
+    frame = projector.project(*active_plane)
     render_ms = (time.perf_counter() - start) * 1e3
     image = style_frame(frame, ctl["window"], ctl["level"], ctl["colormap"], flip=ctl["flip"])
 
+    # Determine viewer side for Slice Mode cut-face cap extraction
+    eye_key = f"viewport_camera_eye:{volume_key}"
+    camera_eye = np.asarray(
+        st.session_state.get(eye_key, _default_camera_eye(volume.shape)), dtype=np.float64
+    )
+    p0 = plane_centroid(*active_plane)
+    n = plane_normal(*active_plane)
+    viewer_side = 1 if float(np.dot(camera_eye - p0, n)) >= 0.0 else -1
+
+    if ctl["slice_mode"]:
+        plane_sig = ",".join(f"{x:.2f}" for pt in active_plane for x in pt)
+        mesh_key = (
+            f"{volume_key}:T{ctl['voxel_threshold']}:S1:{viewer_side}:"
+            f"F{int(ctl['flip_cut_side'])}:{plane_sig}"
+        )
+        surface = get_voxel_surface(
+            mesh_key,
+            volume,
+            ctl["voxel_threshold"],
+            DEFAULT_MAX_VOXELS,
+            active_plane,
+            camera_eye,
+            ctl["flip_cut_side"],
+        )
+    else:
+        mesh_key = f"{volume_key}:T{ctl['voxel_threshold']}:S0"
+        surface = get_voxel_surface(
+            mesh_key,
+            volume,
+            ctl["voxel_threshold"],
+            DEFAULT_MAX_VOXELS,
+            None,
+            None,
+            False,
+        )
+
     left, right = st.columns(2, gap="medium")
     with left:
-        st.subheader("3D view")
-        st.plotly_chart(build_scene_figure(volume.shape, planes, ctl["index"]), key="scene")
+        hdr_l, hdr_r = st.columns([1.8, 1.2])
+        hdr_l.subheader("3D voxel view")
+        if hdr_r.button("Look Normal To", key="look_normal_btn", width="stretch"):
+            cmd_id = int(st.session_state.get("camera_cmd_id", 0)) + 1
+            st.session_state["camera_cmd_id"] = cmd_id
+            st.session_state["camera_command"] = {"id": cmd_id, "type": "look_normal"}
+
+        payload = build_viewport_payload(
+            volume_shape=volume.shape,
+            surface=surface,
+            mesh_key=mesh_key,
+            active_plane=active_plane,
+            planes=planes,
+            active_index=ctl["index"],
+            model_opacity=ctl["model_opacity"],
+            slice_mode=ctl["slice_mode"],
+            flip_cut_side=ctl["flip_cut_side"],
+            viewer_side=viewer_side,
+            show_extending_box=ctl["show_extending_box"],
+            camera_command=st.session_state.get("camera_command"),
+            height=540,
+        )
+        vp_event = voxel_viewport(payload, key="voxel_viewport")
+        if isinstance(vp_event, dict) and vp_event.get("type") == "viewer_side_change":
+            ev_id = vp_event.get("event_id")
+            if ev_id != st.session_state.get("last_vp_event_id"):
+                st.session_state["last_vp_event_id"] = ev_id
+                if "camera_eye" in vp_event and len(vp_event["camera_eye"]) == 3:
+                    st.session_state[eye_key] = vp_event["camera_eye"]
+                    st.rerun()
+
     with right:
         st.subheader("Projected slice")
         st.image(upscale_for_display(image), width="stretch")
         engine = "Numba" if projector.engine == "numba" else f"PyTorch {projector.device_name}"
         st.caption(f"Plane {ctl['index']} of {len(planes) - 1} · {frame.shape[1]}×{frame.shape[0]} px · "
                    f"{ctl['interpolation']} · {engine} · {render_ms:.1f} ms")
-        corners = pd.DataFrame([p for p in plane], index=["a1", "a2", "b", "c"], columns=["x", "y", "z"])
+        corners = pd.DataFrame([p for p in active_plane], index=["a1", "a2", "b", "c"], columns=["x", "y", "z"])
         with st.expander("Plane coordinates"):
             st.dataframe(corners.round(3))
 
@@ -301,7 +437,7 @@ def main():
 
     view, export, bench = st.tabs(["Viewer", "Export", "Benchmarks"])
     with view:
-        viewer_tab(volume, planes, projector, ctl)
+        viewer_tab(volume_key, volume, planes, projector, ctl)
     with export:
         export_tab(name, planes, projector, ctl)
     with bench:

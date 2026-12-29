@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Voxel Viewport</title>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three.module.min.js"
+      }
+    }
+  </script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0d1117;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      color: #e6edf3;
+      user-select: none;
+    }
+    #viewport-root {
+      position: relative;
+      width: 100%;
+      height: 540px;
+      background: radial-gradient(circle at 50% 35%, #161d29 0%, #0b0f16 100%);
+      border-radius: 8px;
+      overflow: hidden;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    #canvas-host {
+      width: 100%;
+      height: 100%;
+    }
+    #canvas-host canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+    .hud-toolbar {
+      position: absolute;
+      top: 10px;
+      left: 10px;
+      display: flex;
+      gap: 6px;
+      align-items: center;
+      z-index: 10;
+    }
+    .hud-btn {
+      background: rgba(18, 24, 34, 0.85);
+      color: #e6edf3;
+      border: 1px solid rgba(148, 163, 184, 0.35);
+      border-radius: 6px;
+      padding: 5px 10px;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      backdrop-filter: blur(6px);
+      transition: background 0.15s, border-color 0.15s;
+    }
+    .hud-btn:hover {
+      background: rgba(37, 125, 224, 0.35);
+      border-color: rgba(96, 165, 250, 0.8);
+    }
+    .hud-btn:active {
+      transform: translateY(1px);
+    }
+    .hud-badge {
+      position: absolute;
+      bottom: 10px;
+      left: 10px;
+      background: rgba(13, 17, 23, 0.78);
+      border: 1px solid rgba(148, 163, 184, 0.2);
+      border-radius: 6px;
+      padding: 4px 9px;
+      font-size: 11px;
+      color: #cbd5e1;
+      backdrop-filter: blur(6px);
+      pointer-events: none;
+      display: flex;
+      gap: 10px;
+      align-items: center;
+    }
+    .hud-pill {
+      display: inline-block;
+      padding: 1px 6px;
+      border-radius: 999px;
+      font-size: 10px;
+      font-weight: 600;
+      letter-spacing: 0.03em;
+    }
+    .pill-slice {
+      background: rgba(249, 115, 22, 0.22);
+      color: #fb923c;
+      border: 1px solid rgba(249, 115, 22, 0.5);
+    }
+    .pill-solid {
+      background: rgba(56, 189, 248, 0.18);
+      color: #7dd3fc;
+      border: 1px solid rgba(56, 189, 248, 0.4);
+    }
+    .hud-legend {
+      position: absolute;
+      top: 10px;
+      right: 10px;
+      background: rgba(13, 17, 23, 0.78);
+      border: 1px solid rgba(148, 163, 184, 0.22);
+      border-radius: 6px;
+      padding: 4px 8px;
+      font-size: 10px;
+      color: #cbd5e1;
+      pointer-events: none;
+      display: flex;
+      gap: 8px;
+      backdrop-filter: blur(6px);
+    }
+    .dot {
+      display: inline-block;
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      margin-right: 4px;
+      vertical-align: middle;
+    }
+  </style>
+</head>
+<body>
+  <div id="viewport-root">
+    <div id="canvas-host"></div>
+    <div class="hud-toolbar">
+      <button id="btn-look-normal" class="hud-btn" title="Align camera perpendicular to the active cutting plane">
+        Look Normal To
+      </button>
+      <button id="btn-reset-view" class="hud-btn" title="Reset 3D camera to default orbit">
+        Reset View
+      </button>
+    </div>
+    <div class="hud-badge">
+      <span id="badge-mode" class="hud-pill pill-solid">SOLID</span>
+      <span id="badge-info">Loading voxels…</span>
+    </div>
+    <div class="hud-legend">
+      <span><span class="dot" style="background:#f97316"></span>Active plane (X-ray)</span>
+      <span><span class="dot" style="background:#38bdf8"></span>Fixed reference box</span>
+    </div>
+  </div>
+  <script type="module" src="./viewport.js"></script>
+</body>
+</html>
