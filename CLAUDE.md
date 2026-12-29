@@ -27,6 +27,7 @@ I2SE_Ex1/
 ├── app.py                      # Streamlit web UI (3D/2D synced views, controls, MP4 export)
 ├── benchmark.py                # CLI benchmark: Numba CPU vs. PyTorch GPU per-frame/batched (FPS & quality)
 ├── requirements.txt            # Project dependencies
+├── requirements-server.txt     # Extra dependencies of server/ only
 ├── README.md                   # Documentation, setup, screenshots, benchmark results
 ├── SRS.md                      # Software Requirements Specification (v2)
 ├── SDD.md                      # Software Design Document (v2 architecture, validation pipeline, GPU batching)
@@ -43,6 +44,12 @@ I2SE_Ex1/
 │   ├── pipeline.py             # load_valid_planes() -> PlaneReport, run_pipeline(), filter_valid_planes()
 │   ├── video.py                # StreamingVideoWriter (constant memory, gray or BGR frames, cv2.flip)
 │   └── viewer.py               # Streamlit-independent UI helpers (window/level, colormaps, 3D scene, export_mp4)
+├── server/                     # Multi-client server: python3 -m server [--host H] [--port P]
+│   ├── __main__.py             # CLI: preload data/, print the QR code, run uvicorn
+│   ├── app.py                  # FastAPI app: phone page, /join (QR), /healthz, /ws
+│   ├── scheduler.py            # RenderScheduler: CPU nearest + GPU trilinear threads, newest request wins
+│   ├── network.py              # LAN address detection and QR code
+│   └── static/                 # index.html (phone client), join.html (QR page)
 └── tests/
     ├── conftest.py             # puts the repo root on sys.path
     ├── test_ex0.py             # original v1 tests (self-contained copy of v1 code)
@@ -54,6 +61,7 @@ I2SE_Ex1/
     ├── test_volume_store.py    # budget, LRU, pinning, concurrent loads
     ├── test_benchmark.py
     ├── test_viewer.py
+    ├── test_server.py          # scheduler, LAN address, live WebSocket clients (skips without server deps)
     └── test_app.py             # headless Streamlit AppTest
 ```
 
@@ -61,7 +69,7 @@ I2SE_Ex1/
 
 ## Phased Execution Plan
 
-Status: Phases 1–6 (including 3.5) are complete. Next: Phase 7.
+Status: Phases 1–7 (including 3.5) are complete. Next: Phase 8.
 
 ### Phase 1: Modular Refactor (Zero-Regression) — done
 - Split `Ex0.py` into `src/io_utils.py`, `src/geometry.py`, `src/projection_cpu.py`, and `src/video.py`.
@@ -108,7 +116,7 @@ Status: Phases 1–6 (including 3.5) are complete. Next: Phase 7.
 - `src/volume_store.py`: `VolumeStore` with catalogue, memory budget, pinning and LRU eviction.
 - **Gate:** all earlier tests pass unchanged, plus a concurrency test that crashes on the v2 code.
 
-### Phase 7: Multi-Client Server & Phone Client
+### Phase 7: Multi-Client Server & Phone Client — done
 - `server/`: one FastAPI process with WebSockets, separate from Streamlit. Extra dependencies go in `requirements-server.txt`; server tests skip if they are missing.
 - Newest request wins: one pending slot per client. Two render threads: CPU (Numba nearest) and GPU (trilinear, small batches, max 4 for 500³ volumes).
 - Phone page (static HTML): volume picker, slice slider, image, **nearest by default with a trilinear toggle**. Clients send only a volume id, slice index and mode; no uploads. JPEG quality 80.

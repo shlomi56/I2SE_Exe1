@@ -24,6 +24,7 @@ from src.viewer import (
     load_volume_bytes,
     load_volume_path,
     load_plane_report,
+    sample_csv_name,
     skipped_rows_table,
     style_frame,
     upscale_for_display,
@@ -32,7 +33,6 @@ from src.viewer import (
 ROOT = Path(__file__).resolve().parent
 DATA_DIR = ROOT / "data"
 DEFAULT_DATASET = "onion"
-CSV_FOR_VOLUME = {"MRHead_1": "head.csv"}  # sample volumes whose CSV has another name
 
 st.set_page_config(page_title="Volume Slicer", page_icon=":material/view_in_ar:", layout="wide")
 
@@ -76,7 +76,7 @@ def choose_dataset():
     source = st.sidebar.radio("Source", sources, horizontal=True, key="source")
 
     def default_csv(volume_name):
-        name = CSV_FOR_VOLUME.get(volume_name, f"{volume_name}.csv")
+        name = sample_csv_name(volume_name)
         return name if name in csvs else csvs[0]
 
     def follow_volume():  # picking a sample volume also picks its matching CSV
