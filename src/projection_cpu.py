@@ -1,13 +1,24 @@
-"""Numba-accelerated CPU projection kernel (nearest-neighbour sampling)."""
+"""Numba-accelerated CPU projection kernel (nearest-neighbour sampling).
+
+Thread safety: Numba's default ``workqueue`` threading layer aborts the whole
+process (SIGABRT, not an exception) when two Python threads run a
+``parallel=True`` function at the same time.  :func:`project_plane_kernel`
+therefore takes a process-wide lock around the compiled kernel.  The kernel
+already uses every core, so serialising calls costs no throughput.
+"""
 
 import math
+import threading
 
 import numpy as np
 from numba import njit, prange
 
 
+_KERNEL_LOCK = threading.Lock()
+
+
 @njit(parallel=True, fastmath=True)
-def project_plane_kernel(volume, a1_init, a2_init, b, c):
+def _project_plane_numba(volume, a1_init, a2_init, b, c):
     # 1. Calculate distances Dab = dist(a1, b) and Dbc = dist(b, c)
     vec_ab_x = b[0] - a1_init[0]
     vec_ab_y = b[1] - a1_init[1]
@@ -80,3 +91,12 @@ def project_plane_kernel(volume, a1_init, a2_init, b, c):
                 E[y, x_idx] = v
 
     return E
+
+
+def project_plane_kernel(volume, a1_init, a2_init, b, c):
+    """Project one plane through ``volume``; safe to call from any thread.
+
+    Returns a float32 ``(height, width)`` image; samples outside the volume are 0.
+    """
+    with _KERNEL_LOCK:
+        return _project_plane_numba(volume, a1_init, a2_init, b, c)
