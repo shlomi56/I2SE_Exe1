@@ -202,19 +202,31 @@ def test_2d_pan_respects_flip_and_scroll_steps_normal():
     p = rotate_plane(_rect_plane(), rx_deg=25.0)
     u, v, n = plane_basis(*p)
 
+    # Grab-and-drag semantics: dragging image right (+dx) / down (+dy) shifts the
+    # sampling plane in (-u, -v) when flip=False, and (+u, -v) when flip=True.
     panned_no_flip = pan_plane_from_2d_drag(p, dx_px=20.0, dy_px=10.0, view_width_px=120.0, view_height_px=120.0, flip=False)
-    expected_no_flip = (20.0 / 120.0) * 12.0 * u + (10.0 / 120.0) * 12.0 * v
+    expected_no_flip = -(20.0 / 120.0) * 12.0 * u - (10.0 / 120.0) * 12.0 * v
     np.testing.assert_allclose(plane_centroid(*panned_no_flip) - plane_centroid(*p), expected_no_flip, atol=1e-12)
 
     panned_flip = pan_plane_from_2d_drag(p, dx_px=20.0, dy_px=10.0, view_width_px=120.0, view_height_px=120.0, flip=True)
-    expected_flip = -(20.0 / 120.0) * 12.0 * u + (10.0 / 120.0) * 12.0 * v
+    expected_flip = (20.0 / 120.0) * 12.0 * u - (10.0 / 120.0) * 12.0 * v
     np.testing.assert_allclose(plane_centroid(*panned_flip) - plane_centroid(*p), expected_flip, atol=1e-12)
 
+    # Canonical scroll (viewer_eye=None) steps along +n
     scrolled = scroll_plane_along_normal(p, wheel_steps=3.0, step_voxels=1.0, fine=False)
     np.testing.assert_allclose(plane_centroid(*scrolled) - plane_centroid(*p), 3.0 * n, atol=1e-12)
 
     scrolled_fine = scroll_plane_along_normal(p, wheel_steps=-2.0, step_voxels=1.0, fine=True)
     np.testing.assert_allclose(plane_centroid(*scrolled_fine) - plane_centroid(*p), -0.5 * n, atol=1e-12)
+
+    # Camera-oriented scroll: positive wheel_steps always advances deeper along gaze (-n_to_viewer)
+    c0 = plane_centroid(*p)
+    eye_pos = c0 + 50.0 * n
+    eye_neg = c0 - 50.0 * n
+    fwd_from_pos = scroll_plane_along_normal(p, wheel_steps=2.0, viewer_eye=eye_pos)
+    fwd_from_neg = scroll_plane_along_normal(p, wheel_steps=2.0, viewer_eye=eye_neg)
+    np.testing.assert_allclose(plane_centroid(*fwd_from_pos) - c0, -2.0 * n, atol=1e-12)
+    np.testing.assert_allclose(plane_centroid(*fwd_from_neg) - c0, +2.0 * n, atol=1e-12)
 
 
 # ----------------------------------------------------------------------------- undo/redo history & focal point

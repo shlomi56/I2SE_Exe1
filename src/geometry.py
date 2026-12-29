@@ -327,7 +327,12 @@ def apply_scrub_delta(
 
 
 def pan_plane_from_2d_drag(plane, dx_px, dy_px, view_width_px, view_height_px, flip=False):
-    """Map a 2D slice pointer drag ``(dx_px, dy_px)`` to local ``(u, v)`` plane translation."""
+    """Map a 2D slice grab-and-drag ``(dx_px, dy_px)`` to local ``(u, v)`` plane translation.
+
+    Follows natural grab-and-drag semantics so the image content moves with the
+    cursor: dragging right/down shifts the sampling window in the opposite local
+    direction (with horizontal sign inverted when ``flip=True``).
+    """
     a1, a2, b, c = _as_plane(plane)
     dx = _ensure_finite_scalar(dx_px, "dx_px")
     dy = _ensure_finite_scalar(dy_px, "dy_px")
@@ -337,17 +342,72 @@ def pan_plane_from_2d_drag(plane, dx_px, dy_px, view_width_px, view_height_px, f
         raise ValueError("view_width_px and view_height_px must be strictly positive")
     plane_w = float(np.linalg.norm(c - b))
     plane_h = float(np.linalg.norm(b - a1))
-    du = (-dx if flip else dx) * (plane_w / vw)
-    dv = dy * (plane_h / vh)
+    du = (dx if flip else -dx) * (plane_w / vw)
+    dv = -dy * (plane_h / vh)
     return translate_plane_local((a1, a2, b, c), du, dv, 0.0)
 
 
-def scroll_plane_along_normal(plane, wheel_steps, step_voxels=1.0, fine=False):
-    """Step ``plane`` along its local normal ``n`` for 2D mouse-wheel scrolling."""
+def scroll_plane_along_normal(plane, wheel_steps, step_voxels=1.0, fine=False, viewer_eye=None):
+    """Step ``plane`` along its local normal for 2D mouse-wheel scrolling.
+
+    When ``viewer_eye`` is provided, scrolling forward (``wheel_steps > 0``)
+    advances the plane deeper into the model along the camera's viewing
+    direction (``-oriented_plane_normal(plane, viewer_eye)``), and scrolling
+    backward pulls it toward the viewer.  When ``viewer_eye`` is ``None``,
+    steps along the plane's canonical ``+n`` normal.
+    """
     steps = _ensure_finite_scalar(wheel_steps, "wheel_steps")
     step_size = _ensure_finite_scalar(step_voxels, "step_voxels")
     dn = steps * step_size * (0.25 if fine else 1.0)
-    return translate_plane_local(plane, 0.0, 0.0, dn)
+    if viewer_eye is None:
+        return translate_plane_local(plane, 0.0, 0.0, dn)
+    a1, a2, b, c = _as_plane(plane)
+    n_to_viewer = oriented_plane_normal((a1, a2, b, c), viewer_eye)
+    view_forward = -n_to_viewer
+    delta = dn * view_forward
+    return (a1 + delta, a2 + delta, b + delta, c + delta)
+
+
+def build_overscan_plane(plane, margin_ratio=0.45, max_dim=768):
+    """Return ``(overscan_plane, overscan_x, overscan_y)`` padded with integer voxel margins.
+
+    For rectangular planes, pads all 4 sides by exact integer voxel steps along
+    ``(u, v)`` so the center ``(1 / overscan_x, 1 / overscan_y)`` crop aligns
+    pixel-for-pixel with ``plane`` while giving seamless edge-free 2D panning.
+    For triangles, non-rectangular trapezoids, or very large planes already at
+    ``max_dim``, returns ``(plane, 1.0, 1.0)`` unchanged.
+    """
+    a1, a2, b, c = _as_plane(plane)
+    top_len = float(np.linalg.norm(a2 - a1))
+    bot_len = float(np.linalg.norm(c - b))
+    leg_l = float(np.linalg.norm(b - a1))
+    leg_r = float(np.linalg.norm(c - a2))
+    if top_len < 1.0 or bot_len < 1.0 or leg_l < 1.0:
+        return (a1, a2, b, c), 1.0, 1.0
+    # Only overscan rectangular planes (matching top/bottom edges & perpendicular legs)
+    if abs(top_len - bot_len) > 1e-2 or abs(leg_l - leg_r) > 1e-2:
+        return (a1, a2, b, c), 1.0, 1.0
+    u, v, _ = plane_basis(a1, a2, b, c)
+    if abs(float(np.dot((b - a1) / leg_l, u))) > 1e-2:
+        return (a1, a2, b, c), 1.0, 1.0
+
+    w = max(int(round(bot_len)), 1)
+    h = max(int(round(leg_l)), 1)
+    cap = max(int(max_dim), max(w, h))
+    pad_w = min(int(round(float(margin_ratio) * w)), max(0, (cap - w) // 2))
+    pad_h = min(int(round(float(margin_ratio) * h)), max(0, (cap - h) // 2))
+    if pad_w <= 0 and pad_h <= 0:
+        return (a1, a2, b, c), 1.0, 1.0
+
+    du = float(pad_w) * u
+    dv = float(pad_h) * v
+    overscan_plane = (
+        a1 - du - dv,
+        a2 + du - dv,
+        b - du + dv,
+        c + du + dv,
+    )
+    return overscan_plane, float((w + 2 * pad_w) / w), float((h + 2 * pad_h) / h)
 
 
 # ----------------------------------------------------------------------------- edge-hinge dragging (Target 3)

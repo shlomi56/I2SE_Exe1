@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Interactive 2D Slice</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0d1117;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      color: #e6edf3;
+      user-select: none;
+    }
+    #stage {
+      position: relative;
+      width: 100%;
+      height: 580px;
+      background: #080b10;
+      border-radius: 8px;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      cursor: grab;
+    }
+    #stage.dragging { cursor: grabbing; }
+    #viewport-clip {
+      position: relative;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    #slice-img {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      image-rendering: pixelated;
+      pointer-events: none;
+      will-change: transform;
+      transform: translate(-50%, -50%);
+    }
+    #hint {
+      position: absolute;
+      bottom: 8px;
+      left: 8px;
+      background: rgba(13, 17, 23, 0.8);
+      border: 1px solid rgba(148, 163, 184, 0.22);
+      border-radius: 6px;
+      padding: 3px 8px;
+      font-size: 10px;
+      color: #94a3b8;
+      pointer-events: none;
+      backdrop-filter: blur(4px);
+      z-index: 5;
+    }
+    #feedback {
+      position: absolute;
+      top: 8px;
+      right: 8px;
+      background: rgba(249, 115, 22, 0.22);
+      border: 1px solid rgba(249, 115, 22, 0.55);
+      border-radius: 5px;
+      padding: 2px 7px;
+      font-size: 10.5px;
+      color: #fdba74;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.15s;
+      z-index: 5;
+    }
+    #feedback.show { opacity: 1; }
+  </style>
+</head>
+<body>
+  <div id="stage">
+    <div id="viewport-clip">
+      <img id="slice-img" alt="Projected 2D slice" />
+    </div>
+    <div id="feedback"></div>
+    <div id="hint">Drag: pan local X/Y · Wheel: step local Z · Shift: fine</div>
+  </div>
+  <script>
+    const stage = document.getElementById("stage");
+    const clipEl = document.getElementById("viewport-clip");
+    const imgEl = document.getElementById("slice-img");
+    const feedbackEl = document.getElementById("feedback");
+
+    let viewW = 256;
+    let viewH = 256;
+    let overscanX = 1.0;
+    let overscanY = 1.0;
+    let fittedW = 512;
+    let fittedH = 512;
+
+    function postToStreamlit(type, payload = {}) {
+      window.parent.postMessage({ isStreamlitMessage: true, type, ...payload }, "*");
+    }
+
+    let eventId = 0;
+    function emit(type, extra = {}) {
+      eventId += 1;
+      postToStreamlit("streamlit:setComponentValue", {
+        value: { event_id: eventId, type, ...extra },
+        dataType: "json",
+      });
+    }
+
+    let feedbackTimer = null;
+    function showFeedback(text) {
+      feedbackEl.textContent = text;
+      feedbackEl.classList.add("show");
+      clearTimeout(feedbackTimer);
+      feedbackTimer = setTimeout(() => feedbackEl.classList.remove("show"), 900);
+    }
+
+    function layoutViewport() {
+      const rect = stage.getBoundingClientRect();
+      const stageW = Math.max(rect.width, 64);
+      const stageH = Math.max(rect.height, 64);
+      const scale = Math.min(stageW / Math.max(viewW, 1), stageH / Math.max(viewH, 1));
+      fittedW = Math.max(1, viewW * scale);
+      fittedH = Math.max(1, viewH * scale);
+
+      // Clip box fills the entire stage so overscan pixels seamlessly cover pan drags
+      clipEl.style.width = `${stageW}px`;
+      clipEl.style.height = `${stageH}px`;
+
+      // Overscanned image sized so the center 1/overscan matches exact fittedW x fittedH
+      imgEl.style.width = `${fittedW * overscanX}px`;
+      imgEl.style.height = `${fittedH * overscanY}px`;
+    }
+
+    new ResizeObserver(() => layoutViewport()).observe(stage);
+
+    // Click-and-drag local X/Y pan (smoothly reveals overscanned margin with zero edges!)
+    let drag = null;
+    stage.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      try { stage.setPointerCapture(e.pointerId); } catch (_) {}
+      stage.classList.add("dragging");
+      drag = { pointerId: e.pointerId, startX: e.clientX, startY: e.clientY, dx: 0, dy: 0 };
+    });
+
+    window.addEventListener("pointermove", (e) => {
+      if (!drag) return;
+      drag.dx = e.clientX - drag.startX;
+      drag.dy = e.clientY - drag.startY;
+      imgEl.style.transform = `translate(calc(-50% + ${drag.dx}px), calc(-50% + ${drag.dy}px))`;
+      showFeedback(`Pan Δ(${drag.dx.toFixed(0)}, ${drag.dy.toFixed(0)}) px`);
+    });
+
+    function finishDrag(cancelled) {
+      if (!drag) return;
+      try { stage.releasePointerCapture(drag.pointerId); } catch (_) {}
+      stage.classList.remove("dragging");
+      const { dx, dy } = drag;
+      drag = null;
+      if (cancelled || Math.hypot(dx, dy) < 2) {
+        imgEl.style.transform = "translate(-50%, -50%)";
+        return;
+      }
+      // Keep visual position until refreshed overscanned frame arrives so there is zero flash/jump!
+      emit("pan_2d", {
+        dx_px: dx,
+        dy_px: dy,
+        view_width_px: fittedW,
+        view_height_px: fittedH,
+      });
+    }
+
+    window.addEventListener("pointerup", () => finishDrag(false));
+    window.addEventListener("pointercancel", () => finishDrag(true));
+
+    // Mouse wheel local Z scroll
+    let wheelAccum = 0;
+    let wheelFine = false;
+    let wheelTimer = null;
+
+    stage.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      const step = e.deltaY < 0 ? 1 : -1;
+      wheelAccum += step;
+      wheelFine = e.shiftKey;
+      const vox = wheelAccum * (wheelFine ? 0.25 : 1.0);
+      showFeedback(`Local Z ${vox >= 0 ? "+" : ""}${vox.toFixed(2)} vox`);
+      clearTimeout(wheelTimer);
+      wheelTimer = setTimeout(() => {
+        const steps = wheelAccum;
+        const fine = wheelFine;
+        wheelAccum = 0;
+        if (steps !== 0) {
+          emit("scroll_2d", { wheel_steps: steps, fine });
+        }
+      }, 95);
+    }, { passive: false });
+
+    window.addEventListener("message", (event) => {
+      if (!event.data || event.data.type !== "streamlit:render") return;
+      const args = event.data.args || {};
+      const h = args.height || 580;
+      if (stage.style.height !== `${h}px`) {
+        stage.style.height = `${h}px`;
+        postToStreamlit("streamlit:setFrameHeight", { height: h });
+      }
+      viewW = args.view_width || args.img_width || 256;
+      viewH = args.view_height || args.img_height || 256;
+      overscanX = args.overscan_x || 1.0;
+      overscanY = args.overscan_y || 1.0;
+      layoutViewport();
+      if (args.image_b64) {
+        imgEl.onload = () => {
+          if (!drag) imgEl.style.transform = "translate(-50%, -50%)";
+        };
+        imgEl.src = "data:image/png;base64," + args.image_b64;
+      }
+    });
+
+    postToStreamlit("streamlit:componentReady", { apiVersion: 1 });
+    postToStreamlit("streamlit:setFrameHeight", { height: 580 });
+  </script>
+</body>
+</html>

@@ -15,9 +15,23 @@ import plotly.graph_objects as go
 import streamlit as st
 
 import benchmark
+from components.slice_canvas import build_slice_canvas_payload, slice_canvas
 from components.voxel_viewport import build_viewport_payload, voxel_viewport
 from src import projection_gpu as pg
-from src.geometry import plane_centroid, plane_normal, scale_plane
+from src.geometry import (
+    PlaneHistory,
+    build_overscan_plane,
+    clamp_focal_point,
+    decompose_plane_transform,
+    default_focal_point,
+    pan_plane_from_2d_drag,
+    plane_centroid,
+    plane_normal,
+    scroll_plane_along_normal,
+    snap_plane_to_point,
+    transform_plane,
+    validate_plane_geometry,
+)
 from src.projection_gpu import Projector
 from src.viewer import (
     CHART_BLUE,
@@ -93,10 +107,103 @@ def _default_camera_eye(volume_shape):
     return np.array([cx + diag * 0.95, cy + diag * 0.85, cz + diag * 0.55], dtype=np.float64)
 
 
+def _clone_plane(plane):
+    return tuple(np.asarray(p, dtype=np.float64).copy() for p in plane)
+
+
 def sample_files():
     nrrds = sorted(p.stem for p in DATA_DIR.glob("*.nrrd")) if DATA_DIR.is_dir() else []
     csvs = sorted(p.name for p in DATA_DIR.glob("*.csv")) if DATA_DIR.is_dir() else []
     return nrrds, csvs
+
+
+# ----------------------------------------------------------------------------- canonical v3 plane state
+def _sync_numeric_widgets_from_plane(base_plane, active_plane):
+    xform = decompose_plane_transform(base_plane, active_plane)
+    st.session_state["num_tx"] = round(xform["tx"], 3)
+    st.session_state["num_ty"] = round(xform["ty"], 3)
+    st.session_state["num_tz"] = round(xform["tz"], 3)
+    st.session_state["num_rx"] = round(xform["rx_deg"], 2)
+    st.session_state["num_ry"] = round(xform["ry_deg"], 2)
+    st.session_state["num_rz"] = round(xform["rz_deg"], 2)
+    st.session_state["num_scale"] = round(max(0.1, min(5.0, xform["scale"])), 3)
+
+
+def _sync_focal_widgets(focal_pt):
+    st.session_state["focal_x"] = round(float(focal_pt[0]), 2)
+    st.session_state["focal_y"] = round(float(focal_pt[1]), 2)
+    st.session_state["focal_z"] = round(float(focal_pt[2]), 2)
+
+
+def _ensure_plane_state(volume_key, planes_key, volume_shape, base_plane, index):
+    ctx = (volume_key, planes_key, index)
+    if st.session_state.get("plane_ctx") != ctx:
+        st.session_state["plane_ctx"] = ctx
+        cloned = _clone_plane(base_plane)
+        st.session_state["active_plane"] = cloned
+        st.session_state["plane_history"] = PlaneHistory(cloned, max_size=50)
+        st.session_state.pop("_pending_plane_commit", None)
+        st.session_state.pop("_pending_plane_preview", None)
+        st.session_state.pop("_pending_plane_sync_only", None)
+        _sync_numeric_widgets_from_plane(base_plane, cloned)
+
+    if st.session_state.get("focal_vol_key") != volume_key:
+        st.session_state["focal_vol_key"] = volume_key
+        center = default_focal_point(volume_shape)
+        st.session_state["focal_point"] = center
+        st.session_state["focal_active"] = False
+        st.session_state.pop("_pending_focal", None)
+        _sync_focal_widgets(center)
+
+    # Apply any queued plane / focal edits BEFORE any numeric widgets are instantiated
+    if "_pending_plane_commit" in st.session_state:
+        cand = _clone_plane(st.session_state.pop("_pending_plane_commit"))
+        if validate_plane_geometry(*cand):
+            st.session_state["active_plane"] = cand
+            hist = st.session_state.get("plane_history")
+            if isinstance(hist, PlaneHistory):
+                hist.push(cand)
+            _sync_numeric_widgets_from_plane(base_plane, cand)
+    elif "_pending_plane_preview" in st.session_state:
+        cand = _clone_plane(st.session_state.pop("_pending_plane_preview"))
+        if validate_plane_geometry(*cand):
+            st.session_state["active_plane"] = cand
+            _sync_numeric_widgets_from_plane(base_plane, cand)
+    elif "_pending_plane_sync_only" in st.session_state:
+        cand = _clone_plane(st.session_state.pop("_pending_plane_sync_only"))
+        if validate_plane_geometry(*cand):
+            st.session_state["active_plane"] = cand
+            _sync_numeric_widgets_from_plane(base_plane, cand)
+
+    if "_pending_focal" in st.session_state:
+        pt, activate = st.session_state.pop("_pending_focal")
+        clamped = clamp_focal_point(pt, volume_shape)
+        st.session_state["focal_point"] = clamped
+        if activate is not None:
+            st.session_state["focal_active"] = bool(activate)
+        _sync_focal_widgets(clamped)
+
+    st.session_state.setdefault("gizmo_mode", "translate")
+    st.session_state.setdefault("gizmo_space", "global")
+    st.session_state.setdefault("camera_roll_deg", 0.0)
+
+
+def _queue_plane_commit(new_plane):
+    """Queue a validated plane commit + widget sync for the next rerun (safe after widget instantiation)."""
+    candidate = _clone_plane(new_plane)
+    if not validate_plane_geometry(*candidate):
+        return False
+    st.session_state["_pending_plane_commit"] = candidate
+    return True
+
+
+def _queue_plane_preview(new_plane):
+    """Queue a live mid-drag plane preview without pushing onto PlaneHistory."""
+    candidate = _clone_plane(new_plane)
+    if not validate_plane_geometry(*candidate):
+        return False
+    st.session_state["_pending_plane_preview"] = candidate
+    return True
 
 
 # ----------------------------------------------------------------------------- sidebar: data
@@ -172,9 +279,12 @@ def choose_controls(n_planes):
     show_extending_box = st.sidebar.toggle(
         "Fixed-size extending X-ray box", value=True, key="show_extending_box",
         help="Reference frame anchored strictly to volume size; never scales when resizing the plane.")
-    plane_scale = st.sidebar.slider(
-        "Cutting plane scale", 0.20, 2.00, 1.00, step=0.05, key="plane_scale",
-        help="Scale the active cutting plane around its centroid (extending reference box stays fixed).")
+    camera_roll_deg = st.sidebar.slider(
+        "Camera roll (°)", -180.0, 180.0, step=5.0, key="camera_roll_deg",
+        help="Roll the 3D camera around its line of sight (e.g. orient horizontal scans upright).")
+    live_update = st.sidebar.toggle(
+        "Live 2D/3D update while dragging", key="live_update",
+        help="Stream live 2D slice and 3D cutout updates while dragging gizmos. Turn off for very large models.")
 
     return dict(
         index=index,
@@ -189,7 +299,8 @@ def choose_controls(n_planes):
         slice_mode=slice_mode,
         flip_cut_side=flip_cut_side,
         show_extending_box=show_extending_box,
-        plane_scale=plane_scale,
+        camera_roll_deg=camera_roll_deg,
+        live_update=live_update,
     )
 
 
@@ -202,18 +313,98 @@ def resolve_projector(volume_key, volume, backend, interpolation):
 
 
 # ----------------------------------------------------------------------------- tabs
-def viewer_tab(volume_key, volume, planes, projector, ctl):
-    base_plane = planes[ctl["index"]]
-    active_plane = (
-        scale_plane(base_plane, ctl["plane_scale"])
-        if not math.isclose(ctl["plane_scale"], 1.0, abs_tol=1e-6)
-        else base_plane
-    )
+def _render_numeric_transform_controls(volume_shape, base_plane):
+    """Two-way exact numeric transform & focal point controls synced with the 3D gizmos."""
+    def _apply_plane_nums():
+        # Callback runs BEFORE widgets are instantiated on the new rerun — do not
+        # overwrite sibling widget keys here so Tab / Shift+Tab navigation never desyncs.
+        new_plane = transform_plane(
+            base_plane,
+            tx=st.session_state["num_tx"],
+            ty=st.session_state["num_ty"],
+            tz=st.session_state["num_tz"],
+            rx_deg=st.session_state["num_rx"],
+            ry_deg=st.session_state["num_ry"],
+            rz_deg=st.session_state["num_rz"],
+            scale=st.session_state["num_scale"],
+            space="global",
+        )
+        candidate = _clone_plane(new_plane)
+        if validate_plane_geometry(*candidate):
+            st.session_state["active_plane"] = candidate
+            hist = st.session_state.get("plane_history")
+            if isinstance(hist, PlaneHistory):
+                hist.push(candidate)
 
+    def _apply_focal_nums():
+        pt = clamp_focal_point(
+            [st.session_state["focal_x"], st.session_state["focal_y"], st.session_state["focal_z"]],
+            volume_shape,
+        )
+        st.session_state["focal_point"] = pt
+        st.session_state["focal_active"] = True
+
+    with st.expander("Exact plane & focal transform"):
+        p_cols = st.columns(3)
+        p_cols[0].number_input("ΔX (vox)", step=1.0, format="%.2f", key="num_tx", on_change=_apply_plane_nums)
+        p_cols[1].number_input("ΔY (vox)", step=1.0, format="%.2f", key="num_ty", on_change=_apply_plane_nums)
+        p_cols[2].number_input("ΔZ (vox)", step=1.0, format="%.2f", key="num_tz", on_change=_apply_plane_nums)
+
+        r_cols = st.columns(4)
+        r_cols[0].number_input("Rot X (°)", step=5.0, format="%.2f", key="num_rx", on_change=_apply_plane_nums)
+        r_cols[1].number_input("Rot Y (°)", step=5.0, format="%.2f", key="num_ry", on_change=_apply_plane_nums)
+        r_cols[2].number_input("Rot Z (°)", step=5.0, format="%.2f", key="num_rz", on_change=_apply_plane_nums)
+        r_cols[3].number_input(
+            "Scale", min_value=0.1, max_value=5.0, step=0.05, format="%.2f",
+            key="num_scale", on_change=_apply_plane_nums,
+        )
+
+        b_cols = st.columns(3)
+        if b_cols[0].button("Reset plane", key="reset_plane_btn", width="stretch"):
+            _queue_plane_commit(base_plane)
+            st.rerun()
+        if b_cols[1].button("Snap plane → focal", key="snap_focal_btn", width="stretch"):
+            snapped = snap_plane_to_point(
+                st.session_state["active_plane"], st.session_state["focal_point"]
+            )
+            _queue_plane_commit(snapped)
+            st.rerun()
+        if b_cols[2].button("Reset focal", key="reset_focal_btn", width="stretch"):
+            center = default_focal_point(volume_shape)
+            st.session_state["_pending_focal"] = (center, False)
+            st.rerun()
+
+        f_cols = st.columns(3)
+        f_cols[0].number_input(
+            "Focal X", min_value=0.0, max_value=float(volume_shape[0] - 1),
+            step=1.0, format="%.1f", key="focal_x", on_change=_apply_focal_nums,
+        )
+        f_cols[1].number_input(
+            "Focal Y", min_value=0.0, max_value=float(volume_shape[1] - 1),
+            step=1.0, format="%.1f", key="focal_y", on_change=_apply_focal_nums,
+        )
+        f_cols[2].number_input(
+            "Focal Z", min_value=0.0, max_value=float(volume_shape[2] - 1),
+            step=1.0, format="%.1f", key="focal_z", on_change=_apply_focal_nums,
+        )
+        st.toggle("Orbit around Focal Point", key="focal_active")
+
+
+def viewer_tab(volume_key, planes_key, volume, planes, projector, ctl):
+    base_plane = planes[ctl["index"]]
+    _ensure_plane_state(volume_key, planes_key, volume.shape, base_plane, ctl["index"])
+    active_plane = st.session_state["active_plane"]
+    hist: PlaneHistory = st.session_state["plane_history"]
+
+    # Project an overscanned buffer around active_plane so 2D panning reveals
+    # seamless live slice data with no visible capture edges.
+    overscan_plane, overscan_x, overscan_y = build_overscan_plane(active_plane)
     start = time.perf_counter()
-    frame = projector.project(*active_plane)
+    frame_os = projector.project(*overscan_plane)
     render_ms = (time.perf_counter() - start) * 1e3
-    image = style_frame(frame, ctl["window"], ctl["level"], ctl["colormap"], flip=ctl["flip"])
+    image = style_frame(frame_os, ctl["window"], ctl["level"], ctl["colormap"], flip=ctl["flip"])
+    active_w = max(1, int(round(frame_os.shape[1] / overscan_x)))
+    active_h = max(1, int(round(frame_os.shape[0] / overscan_y)))
 
     # Determine viewer side for Slice Mode cut-face cap extraction
     eye_key = f"viewport_camera_eye:{volume_key}"
@@ -265,6 +456,7 @@ def viewer_tab(volume_key, volume, planes, projector, ctl):
             surface=surface,
             mesh_key=mesh_key,
             active_plane=active_plane,
+            base_plane=base_plane,
             planes=planes,
             active_index=ctl["index"],
             model_opacity=ctl["model_opacity"],
@@ -272,23 +464,104 @@ def viewer_tab(volume_key, volume, planes, projector, ctl):
             flip_cut_side=ctl["flip_cut_side"],
             viewer_side=viewer_side,
             show_extending_box=ctl["show_extending_box"],
+            gizmo_mode=st.session_state["gizmo_mode"],
+            gizmo_space=st.session_state["gizmo_space"],
+            focal_point=st.session_state["focal_point"],
+            focal_active=st.session_state["focal_active"],
+            camera_roll_deg=ctl["camera_roll_deg"],
+            can_undo=hist.can_undo,
+            can_redo=hist.can_redo,
+            live_update=ctl["live_update"],
+            last_handled_event_id=int(st.session_state.get("last_vp_event_id", 0)),
             camera_command=st.session_state.get("camera_command"),
-            height=540,
+            height=580,
         )
         vp_event = voxel_viewport(payload, key="voxel_viewport")
-        if isinstance(vp_event, dict) and vp_event.get("type") == "viewer_side_change":
+        if isinstance(vp_event, dict):
             ev_id = vp_event.get("event_id")
-            if ev_id != st.session_state.get("last_vp_event_id"):
+            if ev_id is not None and ev_id != st.session_state.get("last_vp_event_id"):
                 st.session_state["last_vp_event_id"] = ev_id
-                if "camera_eye" in vp_event and len(vp_event["camera_eye"]) == 3:
+                ev_type = vp_event.get("type")
+                if ev_type == "plane_update" and vp_event.get("active_plane"):
+                    _queue_plane_commit(vp_event["active_plane"])
+                    st.rerun()
+                elif ev_type == "plane_preview" and vp_event.get("active_plane"):
+                    _queue_plane_preview(vp_event["active_plane"])
+                    st.rerun()
+                elif ev_type == "focal_update" and vp_event.get("focal_point"):
+                    st.session_state["_pending_focal"] = (vp_event["focal_point"], True)
+                    st.rerun()
+                elif ev_type == "gizmo_mode_change" and vp_event.get("gizmo_mode"):
+                    st.session_state["gizmo_mode"] = vp_event["gizmo_mode"]
+                    st.rerun()
+                elif ev_type == "gizmo_space_change" and vp_event.get("gizmo_space"):
+                    st.session_state["gizmo_space"] = vp_event["gizmo_space"]
+                    st.rerun()
+                elif ev_type == "live_update_change" and vp_event.get("live_update") is not None:
+                    st.session_state["_pending_live_update"] = bool(vp_event["live_update"])
+                    st.rerun()
+                elif ev_type == "camera_roll" and vp_event.get("camera_roll_deg") is not None:
+                    st.session_state["_pending_camera_roll_deg"] = float(vp_event["camera_roll_deg"])
+                    st.rerun()
+                elif ev_type == "undo":
+                    prev = hist.undo()
+                    if prev is not None:
+                        st.session_state["_pending_plane_sync_only"] = prev
+                        st.rerun()
+                elif ev_type == "redo":
+                    nxt = hist.redo()
+                    if nxt is not None:
+                        st.session_state["_pending_plane_sync_only"] = nxt
+                        st.rerun()
+                elif ev_type == "snap_to_focal":
+                    snapped = snap_plane_to_point(active_plane, st.session_state["focal_point"])
+                    _queue_plane_commit(snapped)
+                    st.rerun()
+                elif ev_type == "viewer_side_change" and vp_event.get("camera_eye"):
                     st.session_state[eye_key] = vp_event["camera_eye"]
                     st.rerun()
 
+        _render_numeric_transform_controls(volume.shape, base_plane)
+
     with right:
         st.subheader("Projected slice")
-        st.image(upscale_for_display(image), width="stretch")
+        sc_payload = build_slice_canvas_payload(
+            upscale_for_display(image),
+            flip=ctl["flip"],
+            height=580,
+            overscan_x=overscan_x,
+            overscan_y=overscan_y,
+        )
+        sc_event = slice_canvas(sc_payload, key="slice_canvas")
+        if isinstance(sc_event, dict):
+            sc_id = sc_event.get("event_id")
+            if sc_id is not None and sc_id != st.session_state.get("last_sc_event_id"):
+                st.session_state["last_sc_event_id"] = sc_id
+                sc_type = sc_event.get("type")
+                if sc_type == "pan_2d":
+                    moved = pan_plane_from_2d_drag(
+                        active_plane,
+                        dx_px=sc_event.get("dx_px", 0.0),
+                        dy_px=sc_event.get("dy_px", 0.0),
+                        view_width_px=sc_event.get("view_width_px", 512.0),
+                        view_height_px=sc_event.get("view_height_px", 512.0),
+                        flip=ctl["flip"],
+                    )
+                    _queue_plane_commit(moved)
+                    st.rerun()
+                elif sc_type == "scroll_2d":
+                    scrolled = scroll_plane_along_normal(
+                        active_plane,
+                        wheel_steps=sc_event.get("wheel_steps", 0.0),
+                        step_voxels=1.0,
+                        fine=bool(sc_event.get("fine", False)),
+                        viewer_eye=camera_eye,
+                    )
+                    _queue_plane_commit(scrolled)
+                    st.rerun()
+
         engine = "Numba" if projector.engine == "numba" else f"PyTorch {projector.device_name}"
-        st.caption(f"Plane {ctl['index']} of {len(planes) - 1} · {frame.shape[1]}×{frame.shape[0]} px · "
+        st.caption(f"Plane {ctl['index']} of {len(planes) - 1} · {active_w}×{active_h} px · "
                    f"{ctl['interpolation']} · {engine} · {render_ms:.1f} ms")
         corners = pd.DataFrame([p for p in active_plane], index=["a1", "a2", "b", "c"], columns=["x", "y", "z"])
         with st.expander("Plane coordinates"):
@@ -426,6 +699,15 @@ def main():
         st.error("The CSV contains no valid cutting planes.")
         return
 
+    if st.session_state.get("_roll_vol_key") != volume_key:
+        st.session_state["_roll_vol_key"] = volume_key
+        st.session_state["camera_roll_deg"] = 0.0
+    if "_pending_camera_roll_deg" in st.session_state:
+        st.session_state["camera_roll_deg"] = float(st.session_state.pop("_pending_camera_roll_deg"))
+    if "_pending_live_update" in st.session_state:
+        st.session_state["live_update"] = bool(st.session_state.pop("_pending_live_update"))
+    st.session_state.setdefault("camera_roll_deg", 0.0)
+    st.session_state.setdefault("live_update", True)
     ctl = choose_controls(len(planes))
     projector, warning = resolve_projector(volume_key, volume, ctl["backend"], ctl["interpolation"])
     if warning:
@@ -437,7 +719,7 @@ def main():
 
     view, export, bench = st.tabs(["Viewer", "Export", "Benchmarks"])
     with view:
-        viewer_tab(volume_key, volume, planes, projector, ctl)
+        viewer_tab(volume_key, planes_key, volume, planes, projector, ctl)
     with export:
         export_tab(name, planes, projector, ctl)
     with bench:

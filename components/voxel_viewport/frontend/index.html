@@ -25,11 +25,12 @@
     #viewport-root {
       position: relative;
       width: 100%;
-      height: 540px;
+      height: 580px;
       background: radial-gradient(circle at 50% 35%, #161d29 0%, #0b0f16 100%);
       border-radius: 8px;
       overflow: hidden;
       border: 1px solid rgba(255, 255, 255, 0.08);
+      outline: none;
     }
     #canvas-host {
       width: 100%;
@@ -40,55 +41,237 @@
       width: 100%;
       height: 100%;
     }
-    .hud-toolbar {
+    .hud-top-left {
       position: absolute;
-      top: 10px;
-      left: 10px;
+      top: 8px;
+      left: 8px;
       display: flex;
-      gap: 6px;
+      flex-direction: column;
+      gap: 5px;
+      z-index: 12;
+      max-width: calc(100% - 16px);
+    }
+    .hud-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
       align-items: center;
-      z-index: 10;
+    }
+    .hud-group {
+      display: inline-flex;
+      gap: 2px;
+      background: rgba(15, 20, 30, 0.86);
+      border: 1px solid rgba(148, 163, 184, 0.28);
+      border-radius: 6px;
+      padding: 2px;
+      backdrop-filter: blur(6px);
     }
     .hud-btn {
-      background: rgba(18, 24, 34, 0.85);
-      color: #e6edf3;
-      border: 1px solid rgba(148, 163, 184, 0.35);
-      border-radius: 6px;
-      padding: 5px 10px;
-      font-size: 12px;
+      background: transparent;
+      color: #cbd5e1;
+      border: 1px solid transparent;
+      border-radius: 4px;
+      padding: 3px 7px;
+      font-size: 11px;
       font-weight: 500;
       cursor: pointer;
-      backdrop-filter: blur(6px);
-      transition: background 0.15s, border-color 0.15s;
+      transition: background 0.12s, color 0.12s, border-color 0.12s;
+      line-height: 1.3;
     }
-    .hud-btn:hover {
-      background: rgba(37, 125, 224, 0.35);
-      border-color: rgba(96, 165, 250, 0.8);
+    .hud-btn:hover:not(:disabled) {
+      background: rgba(59, 130, 246, 0.25);
+      color: #f8fafc;
     }
-    .hud-btn:active {
-      transform: translateY(1px);
+    .hud-btn:disabled {
+      opacity: 0.38;
+      cursor: default;
+    }
+    .hud-btn.active {
+      background: rgba(249, 115, 22, 0.28);
+      color: #fdba74;
+      border-color: rgba(249, 115, 22, 0.65);
+    }
+    .hud-btn.active-blue {
+      background: rgba(56, 189, 248, 0.24);
+      color: #7dd3fc;
+      border-color: rgba(56, 189, 248, 0.65);
+    }
+    .hud-btn .kbd {
+      display: inline-block;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 9.5px;
+      font-weight: 700;
+      padding: 0 3px;
+      margin-right: 3px;
+      border-radius: 3px;
+      background: rgba(148, 163, 184, 0.16);
+      border: 1px solid rgba(148, 163, 184, 0.35);
+      color: #94a3b8;
+      line-height: 1.25;
+    }
+    .hud-btn.active .kbd {
+      background: rgba(249, 115, 22, 0.25);
+      border-color: rgba(251, 146, 60, 0.65);
+      color: #fed7aa;
+    }
+    .hud-btn.active-blue .kbd {
+      background: rgba(56, 189, 248, 0.25);
+      border-color: rgba(125, 211, 252, 0.65);
+      color: #bae6fd;
+    }
+    .hud-btn.active-green {
+      background: rgba(34, 197, 94, 0.22);
+      color: #86efac;
+      border-color: rgba(34, 197, 94, 0.6);
+    }
+
+    /* Blender-style Scrubbable Transform HUD (docked cleanly below top toolbar) */
+    .hud-transform {
+      position: absolute;
+      top: 76px;
+      right: 8px;
+      width: 176px;
+      background: rgba(13, 17, 26, 0.86);
+      border: 1px solid rgba(148, 163, 184, 0.26);
+      border-radius: 7px;
+      padding: 6px 7px;
+      backdrop-filter: blur(7px);
+      z-index: 12;
+      font-size: 10.5px;
+    }
+    .hud-xform-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 4px;
+      color: #94a3b8;
+      font-weight: 600;
+      font-size: 10px;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+    }
+    .hud-xform-toggle {
+      cursor: pointer;
+      color: #7dd3fc;
+      font-size: 10px;
+      border: none;
+      background: none;
+      padding: 0 2px;
+    }
+    .hud-xform-body.collapsed { display: none; }
+    .scrub-section {
+      margin-top: 4px;
+      padding-top: 4px;
+      border-top: 1px solid rgba(148, 163, 184, 0.14);
+    }
+    .scrub-section:first-child { margin-top: 0; padding-top: 0; border-top: none; }
+    .scrub-title {
+      color: #94a3b8;
+      font-size: 9.5px;
+      margin-bottom: 3px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .scrub-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 3px;
+    }
+    .scrub-row-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 3px;
+    }
+    .scrub-chip {
+      display: flex;
+      align-items: center;
+      background: rgba(30, 41, 59, 0.85);
+      border: 1px solid rgba(148, 163, 184, 0.22);
+      border-radius: 4px;
+      padding: 2px 4px;
+      cursor: ew-resize;
+      transition: border-color 0.1s, background 0.1s;
+    }
+    .scrub-chip:hover {
+      border-color: rgba(96, 165, 250, 0.7);
+      background: rgba(37, 52, 74, 0.92);
+    }
+    .scrub-chip.scrubbing {
+      border-color: #f97316;
+      background: rgba(249, 115, 22, 0.2);
+    }
+    .scrub-axis {
+      font-weight: 700;
+      font-size: 9.5px;
+      margin-right: 3px;
+      flex-shrink: 0;
+    }
+    .ax-x { color: #f87171; }
+    .ax-y { color: #4ade80; }
+    .ax-z { color: #60a5fa; }
+    .ax-s { color: #fbbf24; }
+    .ax-r { color: #c084fc; }
+    .scrub-input {
+      width: 100%;
+      background: transparent;
+      border: none;
+      color: #f1f5f9;
+      font-size: 10px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      text-align: right;
+      outline: none;
+      cursor: ew-resize;
+      pointer-events: none;
+    }
+    .scrub-chip.editing .scrub-input {
+      pointer-events: auto;
+      cursor: text;
+      background: rgba(15, 23, 42, 0.9);
+      border-radius: 2px;
+    }
+    .roll-quick {
+      display: flex;
+      gap: 2px;
+      margin-top: 3px;
+    }
+    .roll-quick .hud-btn {
+      flex: 1;
+      padding: 2px 3px;
+      font-size: 9.5px;
+      background: rgba(30, 41, 59, 0.75);
+      border: 1px solid rgba(148, 163, 184, 0.2);
+    }
+
+    .hud-footer {
+      position: absolute;
+      bottom: 8px;
+      left: 8px;
+      right: 8px;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 4px;
+      pointer-events: none;
+      z-index: 10;
     }
     .hud-badge {
-      position: absolute;
-      bottom: 10px;
-      left: 10px;
-      background: rgba(13, 17, 23, 0.78);
-      border: 1px solid rgba(148, 163, 184, 0.2);
+      background: rgba(13, 17, 23, 0.84);
+      border: 1px solid rgba(148, 163, 184, 0.22);
       border-radius: 6px;
-      padding: 4px 9px;
-      font-size: 11px;
+      padding: 3px 8px;
+      font-size: 10.5px;
       color: #cbd5e1;
       backdrop-filter: blur(6px);
-      pointer-events: none;
-      display: flex;
-      gap: 10px;
+      display: inline-flex;
+      gap: 8px;
       align-items: center;
     }
     .hud-pill {
       display: inline-block;
       padding: 1px 6px;
       border-radius: 999px;
-      font-size: 10px;
+      font-size: 9.5px;
       font-weight: 600;
       letter-spacing: 0.03em;
     }
@@ -102,49 +285,116 @@
       color: #7dd3fc;
       border: 1px solid rgba(56, 189, 248, 0.4);
     }
-    .hud-legend {
-      position: absolute;
-      top: 10px;
-      right: 10px;
-      background: rgba(13, 17, 23, 0.78);
-      border: 1px solid rgba(148, 163, 184, 0.22);
-      border-radius: 6px;
-      padding: 4px 8px;
-      font-size: 10px;
-      color: #cbd5e1;
-      pointer-events: none;
-      display: flex;
-      gap: 8px;
-      backdrop-filter: blur(6px);
-    }
-    .dot {
-      display: inline-block;
-      width: 7px;
-      height: 7px;
-      border-radius: 50%;
-      margin-right: 4px;
-      vertical-align: middle;
+    .hud-hint {
+      background: rgba(13, 17, 23, 0.74);
+      border: 1px solid rgba(148, 163, 184, 0.16);
+      border-radius: 5px;
+      padding: 2px 7px;
+      font-size: 9.5px;
+      color: #94a3b8;
     }
   </style>
 </head>
 <body>
-  <div id="viewport-root">
+  <div id="viewport-root" tabindex="0">
     <div id="canvas-host"></div>
-    <div class="hud-toolbar">
-      <button id="btn-look-normal" class="hud-btn" title="Align camera perpendicular to the active cutting plane">
-        Look Normal To
-      </button>
-      <button id="btn-reset-view" class="hud-btn" title="Reset 3D camera to default orbit">
-        Reset View
-      </button>
+
+    <!-- Top-Left Blender-Style Gizmo & Camera Toolbar -->
+    <div class="hud-top-left">
+      <div class="hud-row">
+        <div class="hud-group" role="group" aria-label="Gizmo mode">
+          <button class="hud-btn" data-mode="translate" title="Move plane (G)"><span class="kbd">G</span>Move</button>
+          <button class="hud-btn" data-mode="rotate" title="Rotate plane (R)"><span class="kbd">R</span>Rotate</button>
+          <button class="hud-btn" data-mode="scale" title="Scale plane (S)"><span class="kbd">S</span>Scale</button>
+          <button class="hud-btn" data-mode="edge_drag" title="Drag 4 plane edges as hinges (H)"><span class="kbd">H</span>Edge</button>
+          <button class="hud-btn" data-mode="focal" title="Drag 3D Focal Point crosshair (P)"><span class="kbd">P</span>Focal</button>
+        </div>
+        <div class="hud-group" role="group" aria-label="Gizmo space">
+          <button class="hud-btn" id="btn-space" title="Toggle Global / Local gizmo axes (L)"><span class="kbd">L</span><span id="space-label">Global</span></button>
+          <button class="hud-btn" id="btn-live" title="Stream live 2D slice and 3D cutout updates while dragging (disable for very large models)">Live</button>
+        </div>
+      </div>
+      <div class="hud-row">
+        <div class="hud-group">
+          <button class="hud-btn" id="btn-undo" title="Undo plane edit (Ctrl+Z)">Undo</button>
+          <button class="hud-btn" id="btn-redo" title="Redo plane edit (Ctrl+Y)">Redo</button>
+        </div>
+        <div class="hud-group">
+          <button class="hud-btn" id="btn-look-normal" title="Align camera perpendicular to cutting plane">Normal</button>
+          <button class="hud-btn" id="btn-focus-zoom" title="Frame & zoom camera onto Focal Point (F)"><span class="kbd">F</span>Focus</button>
+          <button class="hud-btn" id="btn-snap-focal" title="Move cutting plane centroid to Focal Point">Snap→Focal</button>
+          <button class="hud-btn" id="btn-reset-view" title="Reset camera orbit & roll">Reset</button>
+        </div>
+      </div>
     </div>
-    <div class="hud-badge">
-      <span id="badge-mode" class="hud-pill pill-solid">SOLID</span>
-      <span id="badge-info">Loading voxels…</span>
+
+    <!-- Top-Right Click-and-Drag Scrubbable Numeric HUD -->
+    <div class="hud-transform" id="hud-transform">
+      <div class="hud-xform-header">
+        <span>Transform</span>
+        <button class="hud-xform-toggle" id="btn-toggle-hud" title="Collapse/expand numeric HUD">▾</button>
+      </div>
+      <div class="hud-xform-body" id="hud-xform-body">
+        <div class="scrub-section">
+          <div class="scrub-title"><span>Plane Δ Pos (vox)</span><span>drag ↗/↙</span></div>
+          <div class="scrub-grid">
+            <div class="scrub-chip" data-field="tx" data-sens="0.25" data-snap="1" title="Drag up/right (+), down/left (-), click to type">
+              <span class="scrub-axis ax-x">X</span><input class="scrub-input" id="val-tx" value="0.0" />
+            </div>
+            <div class="scrub-chip" data-field="ty" data-sens="0.25" data-snap="1">
+              <span class="scrub-axis ax-y">Y</span><input class="scrub-input" id="val-ty" value="0.0" />
+            </div>
+            <div class="scrub-chip" data-field="tz" data-sens="0.25" data-snap="1">
+              <span class="scrub-axis ax-z">Z</span><input class="scrub-input" id="val-tz" value="0.0" />
+            </div>
+          </div>
+        </div>
+        <div class="scrub-section">
+          <div class="scrub-title"><span>Plane Rot (°)</span><span>Ctrl: 5°</span></div>
+          <div class="scrub-grid">
+            <div class="scrub-chip" data-field="rx_deg" data-sens="0.5" data-snap="5">
+              <span class="scrub-axis ax-x">X</span><input class="scrub-input" id="val-rx_deg" value="0.0" />
+            </div>
+            <div class="scrub-chip" data-field="ry_deg" data-sens="0.5" data-snap="5">
+              <span class="scrub-axis ax-y">Y</span><input class="scrub-input" id="val-ry_deg" value="0.0" />
+            </div>
+            <div class="scrub-chip" data-field="rz_deg" data-sens="0.5" data-snap="5">
+              <span class="scrub-axis ax-z">Z</span><input class="scrub-input" id="val-rz_deg" value="0.0" />
+            </div>
+          </div>
+        </div>
+        <div class="scrub-section">
+          <div class="scrub-row-2">
+            <div>
+              <div class="scrub-title"><span>Scale</span></div>
+              <div class="scrub-chip" data-field="scale" data-sens="0.005" data-snap="0.05" data-min="0.1" data-max="5.0">
+                <span class="scrub-axis ax-s">S</span><input class="scrub-input" id="val-scale" value="1.00" />
+              </div>
+            </div>
+            <div>
+              <div class="scrub-title"><span>Cam Roll (°)</span></div>
+              <div class="scrub-chip" data-field="roll_deg" data-sens="0.5" data-snap="5" data-min="-180" data-max="180">
+                <span class="scrub-axis ax-r">R</span><input class="scrub-input" id="val-roll_deg" value="0.0" />
+              </div>
+            </div>
+          </div>
+          <div class="roll-quick">
+            <button class="hud-btn" id="btn-roll-m90" title="Roll camera -90° (Q = -15°)">-90°</button>
+            <button class="hud-btn" id="btn-roll-0" title="Reset camera roll to 0°">0°</button>
+            <button class="hud-btn" id="btn-roll-p90" title="Roll camera +90° (E = +15°)">+90°</button>
+          </div>
+        </div>
+      </div>
     </div>
-    <div class="hud-legend">
-      <span><span class="dot" style="background:#f97316"></span>Active plane (X-ray)</span>
-      <span><span class="dot" style="background:#38bdf8"></span>Fixed reference box</span>
+
+    <div class="hud-footer">
+      <div class="hud-badge">
+        <span id="badge-mode" class="hud-pill pill-solid">SOLID VOXELS</span>
+        <span id="badge-info">Loading voxels…</span>
+      </div>
+      <div class="hud-hint">
+        Shift: 0.1× · Ctrl: snap · Q/E or Alt+RDrag: roll · Esc: cancel
+      </div>
     </div>
   </div>
   <script type="module" src="./viewport.js"></script>
