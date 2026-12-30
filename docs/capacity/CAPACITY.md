@@ -18,6 +18,8 @@ The smallest number in a row is the limit.
 
 For planning, use about 70% of a limit: **133 clients** for the mixed load at 10 slices/s.
 
+**Planes placed in the 3D view:** the rows above use the preset slices of the CSV files. With random valid 3- and 4-point planes instead, the 80% nearest / 20% trilinear load at 10 slices/s held at **168 clients** (p95 58 ms, 0.0% dropped, mean JPEG 4.5 KB; just above: trilinear p95 103 ms). This is the edge: on a freshly started server, 2 of 4 repeats at 168 clients held, and every one at up to **150** did. These planes had 53,701 pixels on average, the preset slices 106,522. The number therefore holds for this mix of sizes; clients that all keep planes as large as the volume cost more. Measured on 2026-12-30 with `python3 -m server.capacity --arbitrary-only`.
+
 | Volumes in memory at once (8 GB budget) | Memory each | Number that fit |
 |---|---|---|
 | 256×256×130 | 17.6 MB | **455** |
@@ -74,5 +76,8 @@ Mean of 331,215 slices received (JPEG quality 80, plus an 8-byte header):
 - At the limits, at most 0.1% of the simulated slider moves came more than 20 ms late.
 - Memory: a volume counts with its copy in main memory and its copy for the GPU. Filling a 1 GB store for real confirmed the calculated sizes (56 volumes of 256×256×130 took 984 MB, calculated 984 MB; 3 volumes of 500×500×500 took 759 MB, calculated 759 MB). The number for the full budget is calculated from these sizes. It does not include the memory of Python and the engines.
 - Failed renders: 0.
+
+- The 3D-view check uses the same steps. Each client starts from a random preset (axial, coronal, sagittal or oblique, 3 or 4 points) and drags a random point or the centre to a random place the page allows, one second per drag. The plane geometry is the page's own, but where real people drag is not known.
+- Trilinear on `mps` pads its working sizes to a few fixed ones, because every new size has to be compiled first. Before this change, a single client dragging a trilinear plane could miss the service level. The rows for preset slices were measured before it; a later check at 190 clients showed no difference.
 
 Raw data: [steps.csv](steps.csv) has one row per step, [results.json](results.json) has everything.

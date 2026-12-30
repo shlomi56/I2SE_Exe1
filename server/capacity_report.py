@@ -3,9 +3,8 @@
 import math
 from collections import defaultdict
 
-from .capacity import LINKS, clients_per_link, wire_bytes
+from .capacity import LINKS, MIXED, clients_per_link, wire_bytes
 
-MIXED = "80% nearest / 20% trilinear"
 PLANNING_MARGIN = 0.7
 
 
@@ -57,6 +56,29 @@ def _limiting(one):
     return "; ".join(min(above, key=lambda s: s["spec"]["clients"])["failures"])
 
 
+def _arbitrary_note(results):
+    """The check with planes placed in the 3D view, as a footnote to the capacity table."""
+    one = results.get("arbitrary")
+    if not one or not one["held"]:
+        return ""
+    held, pixels = one["held"], one["mean_pixels"]
+    repeats = ""
+    if one.get("repeats"):  # further 12-second holds, added to results.json by hand
+        tries = [r for r in one["repeats"] if r["clients"] == one["max_clients"]]
+        steady = max((r["clients"] for r in one["repeats"] if not any(
+            other["failures"] for other in one["repeats"] if other["clients"] <= r["clients"])), default=0)
+        repeats = (f" This is the edge: on a freshly started server, {sum(not r['failures'] for r in tries)} of {len(tries)} "
+                   f"repeats at {one['max_clients']} clients held, and every one at up to **{steady}** did.")
+    return f"""
+**Planes placed in the 3D view:** the rows above use the preset slices of the CSV files. With random valid 3- and \
+4-point planes instead, the {one['workload']} load at {one['fps']} slices/s held at **{one['max_clients']:,} clients** \
+(p95 {held['p95']:.0f} ms, {held['dropped']:.1%} dropped, mean JPEG {held['mean_payload_bytes'] / 1e3:.1f} KB; just above: \
+{_limiting(one)}).{repeats} These planes had {pixels['arbitrary']:,} pixels on average, the preset slices \
+{pixels['preset']:,}. The number therefore holds for this mix of sizes; clients that all keep planes as large as the \
+volume cost more. Measured on {one['date']} with `python3 -m server.capacity --arbitrary-only`.
+"""
+
+
 def render_report(results):
     machine, sweeps = results["machine"], results["sweeps"]
     by_key = {(s["workload"], s["fps"]): s for s in sweeps}
@@ -101,7 +123,7 @@ The server column is measured. The link columns are calculated from the measured
 The smallest number in a row is the limit.
 
 {_table(["Load", "This server (measured)", *(f"{name} link" for name in LINKS)], capacity)}
-{planning}
+{planning}{_arbitrary_note(results)}
 | Volumes in memory at once ({results['budget_bytes'] / 1e9:.0f} GB budget) | Memory each | Number that fit |
 |---|---|---|
 """ + "\n".join(f"| {_shape(s)} | {size / 1e6:.1f} MB | **{count}** |" for s, size, count in
@@ -156,6 +178,13 @@ moves came more than 20 ms late.
 confirmed the calculated sizes ({checks}). The number for the full budget is calculated from these sizes. It does not \
 include the memory of Python and the engines.
 - Failed renders: {results['failed_renders']}.
+
+- The 3D-view check uses the same steps. Each client starts from a random preset (axial, coronal, sagittal or \
+oblique, 3 or 4 points) and drags a random point or the centre to a random place the page allows, one second per drag. \
+The plane geometry is the page's own, but where real people drag is not known.
+- Trilinear on `mps` pads its working sizes to a few fixed ones, because every new size has to be compiled first. Before \
+this change, a single client dragging a trilinear plane could miss the service level. The rows for preset slices were \
+measured before it; a later check at 190 clients showed no difference.
 
 Raw data: [steps.csv](steps.csv) has one row per step, [results.json](results.json) has everything.
 """

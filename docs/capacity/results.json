@@ -5004,5 +5004,2008 @@
     }
    ]
   }
- ]
+ ],
+ "arbitrary": {
+  "workload": "80% nearest / 20% trilinear",
+  "fps": 10,
+  "max_clients": 168,
+  "held": {
+   "spec": {
+    "url": "http://127.0.0.1:64735/",
+    "clients": 168,
+    "fps": 10,
+    "trilinear_ratio": 0.2,
+    "duration": 12,
+    "ramp": 1.0,
+    "processes": 0,
+    "mode": "arbitrary"
+   },
+   "processes": 2,
+   "connected": 168,
+   "interrupted": false,
+   "seconds": 12,
+   "offered_per_s": 1680.0,
+   "delivered_per_s": 1680.2,
+   "dropped": 0.0,
+   "p50": 1.1,
+   "p95": 57.78,
+   "p99": 85.63,
+   "modes": {
+    "nearest": {
+     "offered_per_s": 1350.0,
+     "delivered_per_s": 1349.9,
+     "dropped": 0.0,
+     "p50": 0.93,
+     "p95": 2.2,
+     "p99": 2.78
+    },
+    "trilinear": {
+     "offered_per_s": 330.0,
+     "delivered_per_s": 330.2,
+     "dropped": 0.0,
+     "p50": 34.09,
+     "p95": 86.05,
+     "p99": 119.63
+    }
+   },
+   "mean_payload_bytes": 4500.5,
+   "payloads": [
+    {
+     "volume": "MRHead_1",
+     "mode": "nearest",
+     "frames": 3240,
+     "mean_bytes": 2812.9
+    },
+    {
+     "volume": "MRHead_1",
+     "mode": "trilinear",
+     "frames": 840,
+     "mean_bytes": 2401.6
+    },
+    {
+     "volume": "biscuit_cake",
+     "mode": "nearest",
+     "frames": 3120,
+     "mean_bytes": 2475.8
+    },
+    {
+     "volume": "biscuit_cake",
+     "mode": "trilinear",
+     "frames": 840,
+     "mean_bytes": 2033.7
+    },
+    {
+     "volume": "croissant",
+     "mode": "nearest",
+     "frames": 3240,
+     "mean_bytes": 13070.0
+    },
+    {
+     "volume": "croissant",
+     "mode": "trilinear",
+     "frames": 722,
+     "mean_bytes": 8332.2
+    },
+    {
+     "volume": "onion",
+     "mode": "nearest",
+     "frames": 3359,
+     "mean_bytes": 2962.6
+    },
+    {
+     "volume": "onion",
+     "mode": "trilinear",
+     "frames": 720,
+     "mean_bytes": 2492.4
+    },
+    {
+     "volume": "swiss_roll",
+     "mode": "nearest",
+     "frames": 3240,
+     "mean_bytes": 2593.9
+    },
+    {
+     "volume": "swiss_roll",
+     "mode": "trilinear",
+     "frames": 841,
+     "mean_bytes": 1975.7
+    }
+   ],
+   "errors": 0,
+   "timeouts": 0,
+   "late_ticks": 0.0,
+   "workload": "80% nearest / 20% trilinear",
+   "phase": "confirm",
+   "server_cores": 2.01,
+   "machine_busy": 0.304,
+   "cpu_thread_busy": 50.2,
+   "gpu_thread_busy": 99.6,
+   "failures": []
+  },
+  "peak_per_s": 2716.8,
+  "steps": [
+   {
+    "spec": {
+     "url": "http://127.0.0.1:64735/",
+     "clients": 90,
+     "fps": 10,
+     "trilinear_ratio": 0.2,
+     "duration": 4,
+     "ramp": 1.0,
+     "processes": 0,
+     "mode": "arbitrary"
+    },
+    "processes": 1,
+    "connected": 90,
+    "interrupted": false,
+    "seconds": 4,
+    "offered_per_s": 900.0,
+    "delivered_per_s": 900.0,
+    "dropped": 0.0,
+    "p50": 0.7,
+    "p95": 55.09,
+    "p99": 78.5,
+    "modes": {
+     "nearest": {
+      "offered_per_s": 720.0,
+      "delivered_per_s": 720.0,
+      "dropped": 0.0,
+      "p50": 0.61,
+      "p95": 1.64,
+      "p99": 1.91
+     },
+     "trilinear": {
+      "offered_per_s": 180.0,
+      "delivered_per_s": 180.0,
+      "dropped": 0.0,
+      "p50": 41.3,
+      "p95": 78.51,
+      "p99": 98.4
+     }
+    },
+    "mean_payload_bytes": 5496.9,
+    "payloads": [
+     {
+      "volume": "MRHead_1",
+      "mode": "nearest",
+      "frames": 560,
+      "mean_bytes": 2895.6
+     },
+     {
+      "volume": "MRHead_1",
+      "mode": "trilinear",
+      "frames": 160,
+      "mean_bytes": 2133.2
+     },
+     {
+      "volume": "biscuit_cake",
+      "mode": "nearest",
+      "frames": 560,
+      "mean_bytes": 2400.9
+     },
+     {
+      "volume": "biscuit_cake",
+      "mode": "trilinear",
+      "frames": 160,
+      "mean_bytes": 1808.8
+     },
+     {
+      "volume": "croissant",
+      "mode": "nearest",
+      "frames": 600,
+      "mean_bytes": 18977.2
+     },
+     {
+      "volume": "croissant",
+      "mode": "trilinear",
+      "frames": 120,
+      "mean_bytes": 10374.1
+     },
+     {
+      "volume": "onion",
+      "mode": "nearest",
+      "frames": 600,
+      "mean_bytes": 2897.1
+     },
+     {
+      "volume": "onion",
+      "mode": "trilinear",
+      "frames": 120,
+      "mean_bytes": 3919.1
+     },
+     {
+      "volume": "swiss_roll",
+      "mode": "nearest",
+      "frames": 560,
+      "mean_bytes": 1905.0
+     },
+     {
+      "volume": "swiss_roll",
+      "mode": "trilinear",
+      "frames": 160,
+      "mean_bytes": 1784.8
+     }
+    ],
+    "errors": 0,
+    "timeouts": 0,
+    "late_ticks": 0.0,
+    "workload": "80% nearest / 20% trilinear",
+    "phase": "search",
+    "server_cores": 1.51,
+    "machine_busy": 0.224,
+    "cpu_thread_busy": 23.6,
+    "gpu_thread_busy": 96.9,
+    "failures": []
+   },
+   {
+    "spec": {
+     "url": "http://127.0.0.1:64735/",
+     "clients": 135,
+     "fps": 10,
+     "trilinear_ratio": 0.2,
+     "duration": 4,
+     "ramp": 1.0,
+     "processes": 0,
+     "mode": "arbitrary"
+    },
+    "processes": 2,
+    "connected": 135,
+    "interrupted": false,
+    "seconds": 4,
+    "offered_per_s": 1350.0,
+    "delivered_per_s": 1349.2,
+    "dropped": 0.0,
+    "p50": 1.34,
+    "p95": 62.97,
+    "p99": 95.56,
+    "modes": {
+     "nearest": {
+      "offered_per_s": 1080.0,
+      "delivered_per_s": 1080.0,
+      "dropped": 0.0,
+      "p50": 1.14,
+      "p95": 2.27,
+      "p99": 2.96
+     },
+     "trilinear": {
+      "offered_per_s": 270.0,
+      "delivered_per_s": 269.2,
+      "dropped": 0.0,
+      "p50": 43.27,
+      "p95": 95.59,
+      "p99": 116.06
+     }
+    },
+    "mean_payload_bytes": 4588.0,
+    "payloads": [
+     {
+      "volume": "MRHead_1",
+      "mode": "nearest",
+      "frames": 840,
+      "mean_bytes": 2657.5
+     },
+     {
+      "volume": "MRHead_1",
+      "mode": "trilinear",
+      "frames": 237,
+      "mean_bytes": 2522.0
+     },
+     {
+      "volume": "biscuit_cake",
+      "mode": "nearest",
+      "frames": 880,
+      "mean_bytes": 2432.6
+     },
+     {
+      "volume": "biscuit_cake",
+      "mode": "trilinear",
+      "frames": 200,
+      "mean_bytes": 1883.3
+     },
+     {
+      "volume": "croissant",
+      "mode": "nearest",
+      "frames": 880,
+      "mean_bytes": 13872.4
+     },
+     {
+      "volume": "croissant",
+      "mode": "trilinear",
+      "frames": 202,
+      "mean_bytes": 8492.8
+     },
+     {
+      "volume": "onion",
+      "mode": "nearest",
+      "frames": 880,
+      "mean_bytes": 2918.9
+     },
+     {
+      "volume": "onion",
+      "mode": "trilinear",
+      "frames": 200,
+      "mean_bytes": 2784.9
+     },
+     {
+      "volume": "swiss_roll",
+      "mode": "nearest",
+      "frames": 840,
+      "mean_bytes": 2285.2
+     },
+     {
+      "volume": "swiss_roll",
+      "mode": "trilinear",
+      "frames": 238,
+      "mean_bytes": 1873.5
+     }
+    ],
+    "errors": 0,
+    "timeouts": 0,
+    "late_ticks": 0.0,
+    "workload": "80% nearest / 20% trilinear",
+    "phase": "search",
+    "server_cores": 1.79,
+    "machine_busy": 0.262,
+    "cpu_thread_busy": 40.4,
+    "gpu_thread_busy": 99.6,
+    "failures": []
+   },
+   {
+    "spec": {
+     "url": "http://127.0.0.1:64735/",
+     "clients": 203,
+     "fps": 10,
+     "trilinear_ratio": 0.2,
+     "duration": 4,
+     "ramp": 1.0,
+     "processes": 0,
+     "mode": "arbitrary"
+    },
+    "processes": 3,
+    "connected": 203,
+    "interrupted": false,
+    "seconds": 4,
+    "offered_per_s": 2030.0,
+    "delivered_per_s": 2038.5,
+    "dropped": 0.0,
+    "p50": 8.93,
+    "p95": 62.86,
+    "p99": 95.97,
+    "modes": {
+     "nearest": {
+      "offered_per_s": 1630.0,
+      "delivered_per_s": 1630.0,
+      "dropped": 0.0,
+      "p50": 8.04,
+      "p95": 11.62,
+      "p99": 12.96
+     },
+     "trilinear": {
+      "offered_per_s": 400.0,
+      "delivered_per_s": 408.5,
+      "dropped": 0.0,
+      "p50": 44.82,
+      "p95": 95.96,
+      "p99": 105.67
+     }
+    },
+    "mean_payload_bytes": 4345.4,
+    "payloads": [
+     {
+      "volume": "MRHead_1",
+      "mode": "nearest",
+      "frames": 1320,
+      "mean_bytes": 2681.5
+     },
+     {
+      "volume": "MRHead_1",
+      "mode": "trilinear",
+      "frames": 329,
+      "mean_bytes": 2495.0
+     },
+     {
+      "volume": "biscuit_cake",
+      "mode": "nearest",
+      "frames": 1320,
+      "mean_bytes": 1869.6
+     },
+     {
+      "volume": "biscuit_cake",
+      "mode": "trilinear",
+      "frames": 327,
+      "mean_bytes": 1937.6
+     },
+     {
+      "volume": "croissant",
+      "mode": "nearest",
+      "frames": 1320,
+      "mean_bytes": 12893.9
+     },
+     {
+      "volume": "croissant",
+      "mode": "trilinear",
+      "frames": 324,
+      "mean_bytes": 7300.9
+     },
+     {
+      "volume": "onion",
+      "mode": "nearest",
+      "frames": 1280,
+      "mean_bytes": 2962.3
+     },
+     {
+      "volume": "onion",
+      "mode": "trilinear",
+      "frames": 330,
+      "mean_bytes": 2462.5
+     },
+     {
+      "volume": "swiss_roll",
+      "mode": "nearest",
+      "frames": 1280,
+      "mean_bytes": 2597.5
+     },
+     {
+      "volume": "swiss_roll",
+      "mode": "trilinear",
+      "frames": 324,
+      "mean_bytes": 2025.4
+     }
+    ],
+    "errors": 0,
+    "timeouts": 0,
+    "late_ticks": 0.0,
+    "workload": "80% nearest / 20% trilinear",
+    "phase": "search",
+    "server_cores": 2.25,
+    "machine_busy": 0.311,
+    "cpu_thread_busy": 63.0,
+    "gpu_thread_busy": 99.7,
+    "failures": []
+   },
+   {
+    "spec": {
+     "url": "http://127.0.0.1:64735/",
+     "clients": 305,
+     "fps": 10,
+     "trilinear_ratio": 0.2,
+     "duration": 4,
+     "ramp": 1.0,
+     "processes": 0,
+     "mode": "arbitrary"
+    },
+    "processes": 4,
+    "connected": 305,
+    "interrupted": false,
+    "seconds": 4,
+    "offered_per_s": 3050.2,
+    "delivered_per_s": 2716.8,
+    "dropped": 0.0997,
+    "p50": 107.41,
+    "p95": 163.41,
+    "p99": 201.38,
+    "modes": {
+     "nearest": {
+      "offered_per_s": 2440.2,
+      "delivered_per_s": 2284.0,
+      "dropped": 0.05,
+      "p50": 106.99,
+      "p95": 111.0,
+      "p99": 112.21
+     },
+     "trilinear": {
+      "offered_per_s": 610.0,
+      "delivered_per_s": 432.8,
+      "dropped": 0.2984,
+      "p50": 150.68,
+      "p95": 203.39,
+      "p99": 208.97
+     }
+    },
+    "mean_payload_bytes": 4751.1,
+    "payloads": [
+     {
+      "volume": "MRHead_1",
+      "mode": "nearest",
+      "frames": 1835,
+      "mean_bytes": 2752.4
+     },
+     {
+      "volume": "MRHead_1",
+      "mode": "trilinear",
+      "frames": 336,
+      "mean_bytes": 2622.2
+     },
+     {
+      "volume": "biscuit_cake",
+      "mode": "nearest",
+      "frames": 1836,
+      "mean_bytes": 2755.6
+     },
+     {
+      "volume": "biscuit_cake",
+      "mode": "trilinear",
+      "frames": 324,
+      "mean_bytes": 1830.5
+     },
+     {
+      "volume": "croissant",
+      "mode": "nearest",
+      "frames": 1834,
+      "mean_bytes": 13812.8
+     },
+     {
+      "volume": "croissant",
+      "mode": "trilinear",
+      "frames": 396,
+      "mean_bytes": 8439.0
+     },
+     {
+      "volume": "onion",
+      "mode": "nearest",
+      "frames": 1834,
+      "mean_bytes": 3194.8
+     },
+     {
+      "volume": "onion",
+      "mode": "trilinear",
+      "frames": 324,
+      "mean_bytes": 2655.4
+     },
+     {
+      "volume": "swiss_roll",
+      "mode": "nearest",
+      "frames": 1797,
+      "mean_bytes": 2233.7
+     },
+     {
+      "volume": "swiss_roll",
+      "mode": "trilinear",
+      "frames": 351,
+      "mean_bytes": 1818.4
+     }
+    ],
+    "errors": 0,
+    "timeouts": 0,
+    "late_ticks": 0.0,
+    "workload": "80% nearest / 20% trilinear",
+    "phase": "search",
+    "server_cores": 2.92,
+    "machine_busy": 0.405,
+    "cpu_thread_busy": 97.1,
+    "gpu_thread_busy": 99.7,
+    "failures": [
+     "nearest p95 111 ms",
+     "trilinear p95 203 ms",
+     "trilinear dropped 30%"
+    ]
+   },
+   {
+    "spec": {
+     "url": "http://127.0.0.1:64735/",
+     "clients": 254,
+     "fps": 10,
+     "trilinear_ratio": 0.2,
+     "duration": 4,
+     "ramp": 1.0,
+     "processes": 0,
+     "mode": "arbitrary"
+    },
+    "processes": 3,
+    "connected": 254,
+    "interrupted": false,
+    "seconds": 4,
+    "offered_per_s": 2540.5,
+    "delivered_per_s": 2515.5,
+    "dropped": 0.01,
+    "p50": 1.96,
+    "p95": 109.8,
+    "p99": 128.65,
+    "modes": {
+     "nearest": {
+      "offered_per_s": 2040.5,
+      "delivered_per_s": 2039.2,
+      "dropped": 0.0,
+      "p50": 1.58,
+      "p95": 3.83,
+      "p99": 4.66
+     },
+     "trilinear": {
+      "offered_per_s": 500.0,
+      "delivered_per_s": 476.2,
+      "dropped": 0.051,
+      "p50": 102.59,
+      "p95": 128.71,
+      "p99": 135.84
+     }
+    },
+    "mean_payload_bytes": 4473.6,
+    "payloads": [
+     {
+      "volume": "MRHead_1",
+      "mode": "nearest",
+      "frames": 1640,
+      "mean_bytes": 2382.8
+     },
+     {
+      "volume": "MRHead_1",
+      "mode": "trilinear",
+      "frames": 370,
+      "mean_bytes": 2286.5
+     },
+     {
+      "volume": "biscuit_cake",
+      "mode": "nearest",
+      "frames": 1640,
+      "mean_bytes": 2425.6
+     },
+     {
+      "volume": "biscuit_cake",
+      "mode": "trilinear",
+      "frames": 380,
+      "mean_bytes": 1700.2
+     },
+     {
+      "volume": "croissant",
+      "mode": "nearest",
+      "frames": 1640,
+      "mean_bytes": 12613.4
+     },
+     {
+      "volume": "croissant",
+      "mode": "trilinear",
+      "frames": 395,
+      "mean_bytes": 9632.0
+     },
+     {
+      "volume": "onion",
+      "mode": "nearest",
+      "frames": 1638,
+      "mean_bytes": 3287.2
+     },
+     {
+      "volume": "onion",
+      "mode": "trilinear",
+      "frames": 380,
+      "mean_bytes": 2928.9
+     },
+     {
+      "volume": "swiss_roll",
+      "mode": "nearest",
+      "frames": 1599,
+      "mean_bytes": 2485.9
+     },
+     {
+      "volume": "swiss_roll",
+      "mode": "trilinear",
+      "frames": 380,
+      "mean_bytes": 1769.0
+     }
+    ],
+    "errors": 0,
+    "timeouts": 0,
+    "late_ticks": 0.0,
+    "workload": "80% nearest / 20% trilinear",
+    "phase": "search",
+    "server_cores": 2.5,
+    "machine_busy": 0.363,
+    "cpu_thread_busy": 82.7,
+    "gpu_thread_busy": 99.5,
+    "failures": [
+     "trilinear p95 129 ms",
+     "trilinear dropped 5%"
+    ]
+   },
+   {
+    "spec": {
+     "url": "http://127.0.0.1:64735/",
+     "clients": 228,
+     "fps": 10,
+     "trilinear_ratio": 0.2,
+     "duration": 4,
+     "ramp": 1.0,
+     "processes": 0,
+     "mode": "arbitrary"
+    },
+    "processes": 3,
+    "connected": 228,
+    "interrupted": false,
+    "seconds": 4,
+    "offered_per_s": 2280.0,
+    "delivered_per_s": 2279.2,
+    "dropped": 0.0,
+    "p50": 1.35,
+    "p95": 50.42,
+    "p99": 74.9,
+    "modes": {
+     "nearest": {
+      "offered_per_s": 1830.0,
+      "delivered_per_s": 1830.0,
+      "dropped": 0.0,
+      "p50": 1.1,
+      "p95": 2.68,
+      "p99": 3.32
+     },
+     "trilinear": {
+      "offered_per_s": 450.0,
+      "delivered_per_s": 449.2,
+      "dropped": 0.0,
+      "p50": 35.15,
+      "p95": 75.04,
+      "p99": 92.12
+     }
+    },
+    "mean_payload_bytes": 4634.4,
+    "payloads": [
+     {
+      "volume": "MRHead_1",
+      "mode": "nearest",
+      "frames": 1480,
+      "mean_bytes": 2577.0
+     },
+     {
+      "volume": "MRHead_1",
+      "mode": "trilinear",
+      "frames": 355,
+      "mean_bytes": 2146.9
+     },
+     {
+      "volume": "biscuit_cake",
+      "mode": "nearest",
+      "frames": 1480,
+      "mean_bytes": 2341.5
+     },
+     {
+      "volume": "biscuit_cake",
+      "mode": "trilinear",
+      "frames": 359,
+      "mean_bytes": 2119.0
+     },
+     {
+      "volume": "croissant",
+      "mode": "nearest",
+      "frames": 1480,
+      "mean_bytes": 14226.4
+     },
+     {
+      "volume": "croissant",
+      "mode": "trilinear",
+      "frames": 357,
+      "mean_bytes": 8631.2
+     },
+     {
+      "volume": "onion",
+      "mode": "nearest",
+      "frames": 1440,
+      "mean_bytes": 3490.6
+     },
+     {
+      "volume": "onion",
+      "mode": "trilinear",
+      "frames": 362,
+      "mean_bytes": 1917.6
+     },
+     {
+      "volume": "swiss_roll",
+      "mode": "nearest",
+      "frames": 1440,
+      "mean_bytes": 2168.5
+     },
+     {
+      "volume": "swiss_roll",
+      "mode": "trilinear",
+      "frames": 364,
+      "mean_bytes": 1289.9
+     }
+    ],
+    "errors": 0,
+    "timeouts": 0,
+    "late_ticks": 0.0,
+    "workload": "80% nearest / 20% trilinear",
+    "phase": "search",
+    "server_cores": 2.51,
+    "machine_busy": 0.347,
+    "cpu_thread_busy": 74.0,
+    "gpu_thread_busy": 99.6,
+    "failures": []
+   },
+   {
+    "spec": {
+     "url": "http://127.0.0.1:64735/",
+     "clients": 241,
+     "fps": 10,
+     "trilinear_ratio": 0.2,
+     "duration": 4,
+     "ramp": 1.0,
+     "processes": 0,
+     "mode": "arbitrary"
+    },
+    "processes": 3,
+    "connected": 241,
+    "interrupted": false,
+    "seconds": 4,
+    "offered_per_s": 2410.0,
+    "delivered_per_s": 2409.8,
+    "dropped": 0.0002,
+    "p50": 22.08,
+    "p95": 99.6,
+    "p99": 116.59,
+    "modes": {
+     "nearest": {
+      "offered_per_s": 1930.0,
+      "delivered_per_s": 1927.2,
+      "dropped": 0.0,
+      "p50": 9.86,
+      "p95": 58.39,
+      "p99": 65.31
+     },
+     "trilinear": {
+      "offered_per_s": 480.0,
+      "delivered_per_s": 482.5,
+      "dropped": 0.001,
+      "p50": 82.84,
+      "p95": 116.59,
+      "p99": 140.14
+     }
+    },
+    "mean_payload_bytes": 4325.3,
+    "payloads": [
+     {
+      "volume": "MRHead_1",
+      "mode": "nearest",
+      "frames": 1517,
+      "mean_bytes": 2154.6
+     },
+     {
+      "volume": "MRHead_1",
+      "mode": "trilinear",
+      "frames": 399,
+      "mean_bytes": 2777.8
+     },
+     {
+      "volume": "biscuit_cake",
+      "mode": "nearest",
+      "frames": 1518,
+      "mean_bytes": 2217.2
+     },
+     {
+      "volume": "biscuit_cake",
+      "mode": "trilinear",
+      "frames": 400,
+      "mean_bytes": 2058.1
+     },
+     {
+      "volume": "croissant",
+      "mode": "nearest",
+      "frames": 1557,
+      "mean_bytes": 12489.3
+     },
+     {
+      "volume": "croissant",
+      "mode": "trilinear",
+      "frames": 361,
+      "mean_bytes": 8329.7
+     },
+     {
+      "volume": "onion",
+      "mode": "nearest",
+      "frames": 1599,
+      "mean_bytes": 3433.6
+     },
+     {
+      "volume": "onion",
+      "mode": "trilinear",
+      "frames": 360,
+      "mean_bytes": 1435.1
+     },
+     {
+      "volume": "swiss_roll",
+      "mode": "nearest",
+      "frames": 1518,
+      "mean_bytes": 2519.7
+     },
+     {
+      "volume": "swiss_roll",
+      "mode": "trilinear",
+      "frames": 410,
+      "mean_bytes": 2050.6
+     }
+    ],
+    "errors": 0,
+    "timeouts": 0,
+    "late_ticks": 0.0,
+    "workload": "80% nearest / 20% trilinear",
+    "phase": "search",
+    "server_cores": 2.44,
+    "machine_busy": 0.482,
+    "cpu_thread_busy": 83.2,
+    "gpu_thread_busy": 99.6,
+    "failures": [
+     "trilinear p95 117 ms"
+    ]
+   },
+   {
+    "spec": {
+     "url": "http://127.0.0.1:64735/",
+     "clients": 234,
+     "fps": 10,
+     "trilinear_ratio": 0.2,
+     "duration": 4,
+     "ramp": 1.0,
+     "processes": 0,
+     "mode": "arbitrary"
+    },
+    "processes": 3,
+    "connected": 234,
+    "interrupted": false,
+    "seconds": 4,
+    "offered_per_s": 2340.0,
+    "delivered_per_s": 2347.2,
+    "dropped": 0.0118,
+    "p50": 18.31,
+    "p95": 110.41,
+    "p99": 141.47,
+    "modes": {
+     "nearest": {
+      "offered_per_s": 1880.0,
+      "delivered_per_s": 1918.5,
+      "dropped": 0.0,
+      "p50": 2.41,
+      "p95": 77.27,
+      "p99": 83.37
+     },
+     "trilinear": {
+      "offered_per_s": 460.0,
+      "delivered_per_s": 428.8,
+      "dropped": 0.0598,
+      "p50": 98.74,
+      "p95": 141.63,
+      "p99": 145.74
+     }
+    },
+    "mean_payload_bytes": 4513.3,
+    "payloads": [
+     {
+      "volume": "MRHead_1",
+      "mode": "nearest",
+      "frames": 1511,
+      "mean_bytes": 3109.1
+     },
+     {
+      "volume": "MRHead_1",
+      "mode": "trilinear",
+      "frames": 337,
+      "mean_bytes": 2912.2
+     },
+     {
+      "volume": "biscuit_cake",
+      "mode": "nearest",
+      "frames": 1554,
+      "mean_bytes": 2501.0
+     },
+     {
+      "volume": "biscuit_cake",
+      "mode": "trilinear",
+      "frames": 323,
+      "mean_bytes": 1556.8
+     },
+     {
+      "volume": "croissant",
+      "mode": "nearest",
+      "frames": 1549,
+      "mean_bytes": 12582.7
+     },
+     {
+      "volume": "croissant",
+      "mode": "trilinear",
+      "frames": 353,
+      "mean_bytes": 11584.2
+     },
+     {
+      "volume": "onion",
+      "mode": "nearest",
+      "frames": 1550,
+      "mean_bytes": 2986.1
+     },
+     {
+      "volume": "onion",
+      "mode": "trilinear",
+      "frames": 337,
+      "mean_bytes": 1593.1
+     },
+     {
+      "volume": "swiss_roll",
+      "mode": "nearest",
+      "frames": 1510,
+      "mean_bytes": 1974.8
+     },
+     {
+      "volume": "swiss_roll",
+      "mode": "trilinear",
+      "frames": 365,
+      "mean_bytes": 1586.8
+     }
+    ],
+    "errors": 0,
+    "timeouts": 0,
+    "late_ticks": 0.0,
+    "workload": "80% nearest / 20% trilinear",
+    "phase": "search",
+    "server_cores": 2.43,
+    "machine_busy": 0.502,
+    "cpu_thread_busy": 91.3,
+    "gpu_thread_busy": 99.5,
+    "failures": [
+     "trilinear p95 142 ms",
+     "trilinear dropped 6%"
+    ]
+   },
+   {
+    "spec": {
+     "url": "http://127.0.0.1:64735/",
+     "clients": 228,
+     "fps": 10,
+     "trilinear_ratio": 0.2,
+     "duration": 12,
+     "ramp": 1.0,
+     "processes": 0,
+     "mode": "arbitrary"
+    },
+    "processes": 3,
+    "connected": 228,
+    "interrupted": false,
+    "seconds": 12,
+    "offered_per_s": 2279.9,
+    "delivered_per_s": 2191.2,
+    "dropped": 0.0394,
+    "p50": 17.18,
+    "p95": 137.96,
+    "p99": 166.08,
+    "modes": {
+     "nearest": {
+      "offered_per_s": 1829.9,
+      "delivered_per_s": 1769.2,
+      "dropped": 0.0333,
+      "p50": 2.88,
+      "p95": 134.61,
+      "p99": 162.61
+     },
+     "trilinear": {
+      "offered_per_s": 450.0,
+      "delivered_per_s": 422.1,
+      "dropped": 0.0639,
+      "p50": 78.25,
+      "p95": 150.37,
+      "p99": 216.72
+     }
+    },
+    "mean_payload_bytes": 4473.6,
+    "payloads": [
+     {
+      "volume": "MRHead_1",
+      "mode": "nearest",
+      "frames": 4292,
+      "mean_bytes": 2972.9
+     },
+     {
+      "volume": "MRHead_1",
+      "mode": "trilinear",
+      "frames": 1014,
+      "mean_bytes": 2156.2
+     },
+     {
+      "volume": "biscuit_cake",
+      "mode": "nearest",
+      "frames": 4292,
+      "mean_bytes": 2326.1
+     },
+     {
+      "volume": "biscuit_cake",
+      "mode": "trilinear",
+      "frames": 1011,
+      "mean_bytes": 2025.2
+     },
+     {
+      "volume": "croissant",
+      "mode": "nearest",
+      "frames": 4293,
+      "mean_bytes": 13026.8
+     },
+     {
+      "volume": "croissant",
+      "mode": "trilinear",
+      "frames": 1013,
+      "mean_bytes": 7495.7
+     },
+     {
+      "volume": "onion",
+      "mode": "nearest",
+      "frames": 4176,
+      "mean_bytes": 2965.3
+     },
+     {
+      "volume": "onion",
+      "mode": "trilinear",
+      "frames": 1017,
+      "mean_bytes": 2428.7
+     },
+     {
+      "volume": "swiss_roll",
+      "mode": "nearest",
+      "frames": 4177,
+      "mean_bytes": 2403.7
+     },
+     {
+      "volume": "swiss_roll",
+      "mode": "trilinear",
+      "frames": 1010,
+      "mean_bytes": 2223.3
+     }
+    ],
+    "errors": 0,
+    "timeouts": 0,
+    "late_ticks": 0.0,
+    "workload": "80% nearest / 20% trilinear",
+    "phase": "confirm",
+    "server_cores": 2.32,
+    "machine_busy": 0.488,
+    "cpu_thread_busy": 83.1,
+    "gpu_thread_busy": 99.5,
+    "failures": [
+     "nearest p95 135 ms",
+     "trilinear p95 150 ms",
+     "trilinear dropped 6%"
+    ]
+   },
+   {
+    "spec": {
+     "url": "http://127.0.0.1:64735/",
+     "clients": 218,
+     "fps": 10,
+     "trilinear_ratio": 0.2,
+     "duration": 12,
+     "ramp": 1.0,
+     "processes": 0,
+     "mode": "arbitrary"
+    },
+    "processes": 3,
+    "connected": 218,
+    "interrupted": false,
+    "seconds": 12,
+    "offered_per_s": 2180.0,
+    "delivered_per_s": 2178.6,
+    "dropped": 0.001,
+    "p50": 1.84,
+    "p95": 84.39,
+    "p99": 115.13,
+    "modes": {
+     "nearest": {
+      "offered_per_s": 1750.0,
+      "delivered_per_s": 1749.9,
+      "dropped": 0.0,
+      "p50": 1.4,
+      "p95": 61.08,
+      "p99": 70.25
+     },
+     "trilinear": {
+      "offered_per_s": 430.0,
+      "delivered_per_s": 428.7,
+      "dropped": 0.0048,
+      "p50": 60.65,
+      "p95": 115.62,
+      "p99": 143.99
+     }
+    },
+    "mean_payload_bytes": 4631.9,
+    "payloads": [
+     {
+      "volume": "MRHead_1",
+      "mode": "nearest",
+      "frames": 4200,
+      "mean_bytes": 2673.7
+     },
+     {
+      "volume": "MRHead_1",
+      "mode": "trilinear",
+      "frames": 1074,
+      "mean_bytes": 2482.0
+     },
+     {
+      "volume": "biscuit_cake",
+      "mode": "nearest",
+      "frames": 4080,
+      "mean_bytes": 2455.1
+     },
+     {
+      "volume": "biscuit_cake",
+      "mode": "trilinear",
+      "frames": 1080,
+      "mean_bytes": 1573.8
+     },
+     {
+      "volume": "croissant",
+      "mode": "nearest",
+      "frames": 4200,
+      "mean_bytes": 13736.0
+     },
+     {
+      "volume": "croissant",
+      "mode": "trilinear",
+      "frames": 947,
+      "mean_bytes": 10581.7
+     },
+     {
+      "volume": "onion",
+      "mode": "nearest",
+      "frames": 4319,
+      "mean_bytes": 3298.1
+     },
+     {
+      "volume": "onion",
+      "mode": "trilinear",
+      "frames": 964,
+      "mean_bytes": 1853.5
+     },
+     {
+      "volume": "swiss_roll",
+      "mode": "nearest",
+      "frames": 4200,
+      "mean_bytes": 2337.6
+     },
+     {
+      "volume": "swiss_roll",
+      "mode": "trilinear",
+      "frames": 1079,
+      "mean_bytes": 1777.8
+     }
+    ],
+    "errors": 0,
+    "timeouts": 0,
+    "late_ticks": 0.0,
+    "workload": "80% nearest / 20% trilinear",
+    "phase": "confirm",
+    "server_cores": 2.37,
+    "machine_busy": 0.407,
+    "cpu_thread_busy": 73.4,
+    "gpu_thread_busy": 99.6,
+    "failures": [
+     "trilinear p95 116 ms"
+    ]
+   },
+   {
+    "spec": {
+     "url": "http://127.0.0.1:64735/",
+     "clients": 209,
+     "fps": 10,
+     "trilinear_ratio": 0.2,
+     "duration": 12,
+     "ramp": 1.0,
+     "processes": 0,
+     "mode": "arbitrary"
+    },
+    "processes": 3,
+    "connected": 209,
+    "interrupted": false,
+    "seconds": 12,
+    "offered_per_s": 2089.9,
+    "delivered_per_s": 2088.4,
+    "dropped": 0.0015,
+    "p50": 7.84,
+    "p95": 95.65,
+    "p99": 115.37,
+    "modes": {
+     "nearest": {
+      "offered_per_s": 1679.9,
+      "delivered_per_s": 1679.9,
+      "dropped": 0.0,
+      "p50": 6.76,
+      "p95": 13.72,
+      "p99": 17.59
+     },
+     "trilinear": {
+      "offered_per_s": 410.0,
+      "delivered_per_s": 408.5,
+      "dropped": 0.0075,
+      "p50": 70.15,
+      "p95": 115.39,
+      "p99": 133.84
+     }
+    },
+    "mean_payload_bytes": 4472.4,
+    "payloads": [
+     {
+      "volume": "MRHead_1",
+      "mode": "nearest",
+      "frames": 3960,
+      "mean_bytes": 3039.7
+     },
+     {
+      "volume": "MRHead_1",
+      "mode": "trilinear",
+      "frames": 957,
+      "mean_bytes": 2676.7
+     },
+     {
+      "volume": "biscuit_cake",
+      "mode": "nearest",
+      "frames": 4080,
+      "mean_bytes": 2488.4
+     },
+     {
+      "volume": "biscuit_cake",
+      "mode": "trilinear",
+      "frames": 958,
+      "mean_bytes": 2101.7
+     },
+     {
+      "volume": "croissant",
+      "mode": "nearest",
+      "frames": 4079,
+      "mean_bytes": 11898.3
+     },
+     {
+      "volume": "croissant",
+      "mode": "trilinear",
+      "frames": 958,
+      "mean_bytes": 10717.4
+     },
+     {
+      "volume": "onion",
+      "mode": "nearest",
+      "frames": 4080,
+      "mean_bytes": 3046.5
+     },
+     {
+      "volume": "onion",
+      "mode": "trilinear",
+      "frames": 956,
+      "mean_bytes": 2259.6
+     },
+     {
+      "volume": "swiss_roll",
+      "mode": "nearest",
+      "frames": 3960,
+      "mean_bytes": 2554.4
+     },
+     {
+      "volume": "swiss_roll",
+      "mode": "trilinear",
+      "frames": 1073,
+      "mean_bytes": 1689.1
+     }
+    ],
+    "errors": 0,
+    "timeouts": 0,
+    "late_ticks": 0.0,
+    "workload": "80% nearest / 20% trilinear",
+    "phase": "confirm",
+    "server_cores": 2.2,
+    "machine_busy": 0.397,
+    "cpu_thread_busy": 76.5,
+    "gpu_thread_busy": 99.6,
+    "failures": [
+     "trilinear p95 115 ms"
+    ]
+   },
+   {
+    "spec": {
+     "url": "http://127.0.0.1:64735/",
+     "clients": 200,
+     "fps": 10,
+     "trilinear_ratio": 0.2,
+     "duration": 12,
+     "ramp": 1.0,
+     "processes": 0,
+     "mode": "arbitrary"
+    },
+    "processes": 3,
+    "connected": 200,
+    "interrupted": false,
+    "seconds": 12,
+    "offered_per_s": 2000.0,
+    "delivered_per_s": 1998.2,
+    "dropped": 0.0002,
+    "p50": 1.8,
+    "p95": 83.68,
+    "p99": 111.94,
+    "modes": {
+     "nearest": {
+      "offered_per_s": 1600.0,
+      "delivered_per_s": 1600.0,
+      "dropped": 0.0,
+      "p50": 1.43,
+      "p95": 3.69,
+      "p99": 12.98
+     },
+     "trilinear": {
+      "offered_per_s": 400.0,
+      "delivered_per_s": 398.2,
+      "dropped": 0.0008,
+      "p50": 50.18,
+      "p95": 111.99,
+      "p99": 126.63
+     }
+    },
+    "mean_payload_bytes": 4526.3,
+    "payloads": [
+     {
+      "volume": "MRHead_1",
+      "mode": "nearest",
+      "frames": 3840,
+      "mean_bytes": 2858.5
+     },
+     {
+      "volume": "MRHead_1",
+      "mode": "trilinear",
+      "frames": 956,
+      "mean_bytes": 2552.2
+     },
+     {
+      "volume": "biscuit_cake",
+      "mode": "nearest",
+      "frames": 3840,
+      "mean_bytes": 2371.8
+     },
+     {
+      "volume": "biscuit_cake",
+      "mode": "trilinear",
+      "frames": 958,
+      "mean_bytes": 1592.6
+     },
+     {
+      "volume": "croissant",
+      "mode": "nearest",
+      "frames": 3840,
+      "mean_bytes": 12856.8
+     },
+     {
+      "volume": "croissant",
+      "mode": "trilinear",
+      "frames": 956,
+      "mean_bytes": 10564.3
+     },
+     {
+      "volume": "onion",
+      "mode": "nearest",
+      "frames": 3840,
+      "mean_bytes": 3106.6
+     },
+     {
+      "volume": "onion",
+      "mode": "trilinear",
+      "frames": 951,
+      "mean_bytes": 2310.2
+     },
+     {
+      "volume": "swiss_roll",
+      "mode": "nearest",
+      "frames": 3840,
+      "mean_bytes": 2310.2
+     },
+     {
+      "volume": "swiss_roll",
+      "mode": "trilinear",
+      "frames": 958,
+      "mean_bytes": 2106.8
+     }
+    ],
+    "errors": 0,
+    "timeouts": 0,
+    "late_ticks": 0.0,
+    "workload": "80% nearest / 20% trilinear",
+    "phase": "confirm",
+    "server_cores": 2.15,
+    "machine_busy": 0.319,
+    "cpu_thread_busy": 61.9,
+    "gpu_thread_busy": 99.6,
+    "failures": [
+     "trilinear p95 112 ms"
+    ]
+   },
+   {
+    "spec": {
+     "url": "http://127.0.0.1:64735/",
+     "clients": 192,
+     "fps": 10,
+     "trilinear_ratio": 0.2,
+     "duration": 12,
+     "ramp": 1.0,
+     "processes": 0,
+     "mode": "arbitrary"
+    },
+    "processes": 2,
+    "connected": 192,
+    "interrupted": false,
+    "seconds": 12,
+    "offered_per_s": 1920.0,
+    "delivered_per_s": 1918.8,
+    "dropped": 0.0029,
+    "p50": 1.46,
+    "p95": 93.04,
+    "p99": 126.58,
+    "modes": {
+     "nearest": {
+      "offered_per_s": 1540.0,
+      "delivered_per_s": 1542.2,
+      "dropped": 0.0,
+      "p50": 1.11,
+      "p95": 71.35,
+      "p99": 101.83
+     },
+     "trilinear": {
+      "offered_per_s": 380.0,
+      "delivered_per_s": 376.5,
+      "dropped": 0.0147,
+      "p50": 53.98,
+      "p95": 123.18,
+      "p99": 161.34
+     }
+    },
+    "mean_payload_bytes": 4551.5,
+    "payloads": [
+     {
+      "volume": "MRHead_1",
+      "mode": "nearest",
+      "frames": 3605,
+      "mean_bytes": 2660.7
+     },
+     {
+      "volume": "MRHead_1",
+      "mode": "trilinear",
+      "frames": 956,
+      "mean_bytes": 1759.5
+     },
+     {
+      "volume": "biscuit_cake",
+      "mode": "nearest",
+      "frames": 3606,
+      "mean_bytes": 2592.1
+     },
+     {
+      "volume": "biscuit_cake",
+      "mode": "trilinear",
+      "frames": 951,
+      "mean_bytes": 1879.4
+     },
+     {
+      "volume": "croissant",
+      "mode": "nearest",
+      "frames": 3725,
+      "mean_bytes": 13936.2
+     },
+     {
+      "volume": "croissant",
+      "mode": "trilinear",
+      "frames": 831,
+      "mean_bytes": 9011.7
+     },
+     {
+      "volume": "onion",
+      "mode": "nearest",
+      "frames": 3845,
+      "mean_bytes": 2889.3
+     },
+     {
+      "volume": "onion",
+      "mode": "trilinear",
+      "frames": 831,
+      "mean_bytes": 2042.2
+     },
+     {
+      "volume": "swiss_roll",
+      "mode": "nearest",
+      "frames": 3726,
+      "mean_bytes": 2381.4
+     },
+     {
+      "volume": "swiss_roll",
+      "mode": "trilinear",
+      "frames": 949,
+      "mean_bytes": 1379.1
+     }
+    ],
+    "errors": 0,
+    "timeouts": 0,
+    "late_ticks": 0.0014,
+    "workload": "80% nearest / 20% trilinear",
+    "phase": "confirm",
+    "server_cores": 2.24,
+    "machine_busy": 0.369,
+    "cpu_thread_busy": 67.0,
+    "gpu_thread_busy": 99.6,
+    "failures": [
+     "trilinear p95 123 ms"
+    ]
+   },
+   {
+    "spec": {
+     "url": "http://127.0.0.1:64735/",
+     "clients": 184,
+     "fps": 10,
+     "trilinear_ratio": 0.2,
+     "duration": 12,
+     "ramp": 1.0,
+     "processes": 0,
+     "mode": "arbitrary"
+    },
+    "processes": 2,
+    "connected": 184,
+    "interrupted": false,
+    "seconds": 12,
+    "offered_per_s": 1840.0,
+    "delivered_per_s": 1840.3,
+    "dropped": 0.0005,
+    "p50": 1.2,
+    "p95": 72.06,
+    "p99": 108.88,
+    "modes": {
+     "nearest": {
+      "offered_per_s": 1480.0,
+      "delivered_per_s": 1480.0,
+      "dropped": 0.0,
+      "p50": 0.97,
+      "p95": 5.47,
+      "p99": 34.37
+     },
+     "trilinear": {
+      "offered_per_s": 360.0,
+      "delivered_per_s": 360.3,
+      "dropped": 0.0023,
+      "p50": 46.58,
+      "p95": 109.26,
+      "p99": 132.28
+     }
+    },
+    "mean_payload_bytes": 4460.0,
+    "payloads": [
+     {
+      "volume": "MRHead_1",
+      "mode": "nearest",
+      "frames": 3480,
+      "mean_bytes": 2755.5
+     },
+     {
+      "volume": "MRHead_1",
+      "mode": "trilinear",
+      "frames": 844,
+      "mean_bytes": 3028.8
+     },
+     {
+      "volume": "biscuit_cake",
+      "mode": "nearest",
+      "frames": 3600,
+      "mean_bytes": 2338.6
+     },
+     {
+      "volume": "biscuit_cake",
+      "mode": "trilinear",
+      "frames": 845,
+      "mean_bytes": 2310.9
+     },
+     {
+      "volume": "croissant",
+      "mode": "nearest",
+      "frames": 3600,
+      "mean_bytes": 12139.0
+     },
+     {
+      "volume": "croissant",
+      "mode": "trilinear",
+      "frames": 843,
+      "mean_bytes": 10911.6
+     },
+     {
+      "volume": "onion",
+      "mode": "nearest",
+      "frames": 3600,
+      "mean_bytes": 3139.5
+     },
+     {
+      "volume": "onion",
+      "mode": "trilinear",
+      "frames": 838,
+      "mean_bytes": 2399.6
+     },
+     {
+      "volume": "swiss_roll",
+      "mode": "nearest",
+      "frames": 3480,
+      "mean_bytes": 2299.9
+     },
+     {
+      "volume": "swiss_roll",
+      "mode": "trilinear",
+      "frames": 954,
+      "mean_bytes": 1845.7
+     }
+    ],
+    "errors": 0,
+    "timeouts": 0,
+    "late_ticks": 0.0,
+    "workload": "80% nearest / 20% trilinear",
+    "phase": "confirm",
+    "server_cores": 2.01,
+    "machine_busy": 0.395,
+    "cpu_thread_busy": 59.1,
+    "gpu_thread_busy": 99.6,
+    "failures": [
+     "trilinear p95 109 ms"
+    ]
+   },
+   {
+    "spec": {
+     "url": "http://127.0.0.1:64735/",
+     "clients": 176,
+     "fps": 10,
+     "trilinear_ratio": 0.2,
+     "duration": 12,
+     "ramp": 1.0,
+     "processes": 0,
+     "mode": "arbitrary"
+    },
+    "processes": 2,
+    "connected": 176,
+    "interrupted": false,
+    "seconds": 12,
+    "offered_per_s": 1760.0,
+    "delivered_per_s": 1759.5,
+    "dropped": 0.0,
+    "p50": 1.12,
+    "p95": 60.07,
+    "p99": 102.51,
+    "modes": {
+     "nearest": {
+      "offered_per_s": 1410.0,
+      "delivered_per_s": 1410.0,
+      "dropped": 0.0,
+      "p50": 0.95,
+      "p95": 2.15,
+      "p99": 3.08
+     },
+     "trilinear": {
+      "offered_per_s": 350.0,
+      "delivered_per_s": 349.5,
+      "dropped": 0.0,
+      "p50": 39.4,
+      "p95": 102.53,
+      "p99": 121.49
+     }
+    },
+    "mean_payload_bytes": 4644.0,
+    "payloads": [
+     {
+      "volume": "MRHead_1",
+      "mode": "nearest",
+      "frames": 3480,
+      "mean_bytes": 2747.8
+     },
+     {
+      "volume": "MRHead_1",
+      "mode": "trilinear",
+      "frames": 837,
+      "mean_bytes": 2616.7
+     },
+     {
+      "volume": "biscuit_cake",
+      "mode": "nearest",
+      "frames": 3360,
+      "mean_bytes": 2214.4
+     },
+     {
+      "volume": "biscuit_cake",
+      "mode": "trilinear",
+      "frames": 837,
+      "mean_bytes": 2051.3
+     },
+     {
+      "volume": "croissant",
+      "mode": "nearest",
+      "frames": 3360,
+      "mean_bytes": 14393.4
+     },
+     {
+      "volume": "croissant",
+      "mode": "trilinear",
+      "frames": 840,
+      "mean_bytes": 9242.9
+     },
+     {
+      "volume": "onion",
+      "mode": "nearest",
+      "frames": 3360,
+      "mean_bytes": 2775.2
+     },
+     {
+      "volume": "onion",
+      "mode": "trilinear",
+      "frames": 840,
+      "mean_bytes": 2719.4
+     },
+     {
+      "volume": "swiss_roll",
+      "mode": "nearest",
+      "frames": 3360,
+      "mean_bytes": 2311.7
+     },
+     {
+      "volume": "swiss_roll",
+      "mode": "trilinear",
+      "frames": 840,
+      "mean_bytes": 1953.6
+     }
+    ],
+    "errors": 0,
+    "timeouts": 0,
+    "late_ticks": 0.0,
+    "workload": "80% nearest / 20% trilinear",
+    "phase": "confirm",
+    "server_cores": 2.03,
+    "machine_busy": 0.304,
+    "cpu_thread_busy": 54.3,
+    "gpu_thread_busy": 99.7,
+    "failures": [
+     "trilinear p95 103 ms"
+    ]
+   },
+   {
+    "spec": {
+     "url": "http://127.0.0.1:64735/",
+     "clients": 168,
+     "fps": 10,
+     "trilinear_ratio": 0.2,
+     "duration": 12,
+     "ramp": 1.0,
+     "processes": 0,
+     "mode": "arbitrary"
+    },
+    "processes": 2,
+    "connected": 168,
+    "interrupted": false,
+    "seconds": 12,
+    "offered_per_s": 1680.0,
+    "delivered_per_s": 1680.2,
+    "dropped": 0.0,
+    "p50": 1.1,
+    "p95": 57.78,
+    "p99": 85.63,
+    "modes": {
+     "nearest": {
+      "offered_per_s": 1350.0,
+      "delivered_per_s": 1349.9,
+      "dropped": 0.0,
+      "p50": 0.93,
+      "p95": 2.2,
+      "p99": 2.78
+     },
+     "trilinear": {
+      "offered_per_s": 330.0,
+      "delivered_per_s": 330.2,
+      "dropped": 0.0,
+      "p50": 34.09,
+      "p95": 86.05,
+      "p99": 119.63
+     }
+    },
+    "mean_payload_bytes": 4500.5,
+    "payloads": [
+     {
+      "volume": "MRHead_1",
+      "mode": "nearest",
+      "frames": 3240,
+      "mean_bytes": 2812.9
+     },
+     {
+      "volume": "MRHead_1",
+      "mode": "trilinear",
+      "frames": 840,
+      "mean_bytes": 2401.6
+     },
+     {
+      "volume": "biscuit_cake",
+      "mode": "nearest",
+      "frames": 3120,
+      "mean_bytes": 2475.8
+     },
+     {
+      "volume": "biscuit_cake",
+      "mode": "trilinear",
+      "frames": 840,
+      "mean_bytes": 2033.7
+     },
+     {
+      "volume": "croissant",
+      "mode": "nearest",
+      "frames": 3240,
+      "mean_bytes": 13070.0
+     },
+     {
+      "volume": "croissant",
+      "mode": "trilinear",
+      "frames": 722,
+      "mean_bytes": 8332.2
+     },
+     {
+      "volume": "onion",
+      "mode": "nearest",
+      "frames": 3359,
+      "mean_bytes": 2962.6
+     },
+     {
+      "volume": "onion",
+      "mode": "trilinear",
+      "frames": 720,
+      "mean_bytes": 2492.4
+     },
+     {
+      "volume": "swiss_roll",
+      "mode": "nearest",
+      "frames": 3240,
+      "mean_bytes": 2593.9
+     },
+     {
+      "volume": "swiss_roll",
+      "mode": "trilinear",
+      "frames": 841,
+      "mean_bytes": 1975.7
+     }
+    ],
+    "errors": 0,
+    "timeouts": 0,
+    "late_ticks": 0.0,
+    "workload": "80% nearest / 20% trilinear",
+    "phase": "confirm",
+    "server_cores": 2.01,
+    "machine_busy": 0.304,
+    "cpu_thread_busy": 50.2,
+    "gpu_thread_busy": 99.6,
+    "failures": []
+   }
+  ],
+  "date": "2026-12-30",
+  "step_seconds": 4,
+  "confirm_seconds": 12,
+  "failed_renders": 0,
+  "mean_pixels": {
+   "preset": 106522,
+   "arbitrary": 53701
+  },
+  "repeats": [
+   {
+    "clients": 103,
+    "failures": []
+   },
+   {
+    "clients": 168,
+    "failures": []
+   },
+   {
+    "clients": 168,
+    "failures": [
+     "trilinear p95 105 ms"
+    ]
+   },
+   {
+    "clients": 168,
+    "failures": []
+   },
+   {
+    "clients": 150,
+    "failures": []
+   },
+   {
+    "clients": 135,
+    "failures": []
+   },
+   {
+    "clients": 150,
+    "failures": []
+   },
+   {
+    "clients": 168,
+    "failures": [
+     "trilinear p95 110 ms"
+    ]
+   }
+  ]
+ }
 }

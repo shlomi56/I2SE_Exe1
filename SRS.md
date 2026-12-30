@@ -167,7 +167,7 @@ Measured results for NFR-01 to NFR-03 are in the [README](README.md#benchmark-re
 | REQ-07, REQ-10 | `src/io_utils.py`, `src/pipeline.py`, `app.py` | `tests/test_validation_reporting.py`, `tests/test_app.py` |
 | REQ-08, REQ-09 | `src/geometry.py`, `src/pipeline.py` | `tests/test_validation_reporting.py`, `tests/test_phase1_refactor.py` |
 | REQ-11, REQ-12 | `src/projection_cpu.py` | `tests/test_ex0_generalized.py` |
-| REQ-13 to REQ-15, NFR-03 | `src/projection_gpu.py` | `tests/test_gpu_parity.py` |
+| REQ-13 to REQ-15, NFR-03 | `src/projection_gpu.py` | `tests/test_gpu_parity.py`, `tests/test_size_buckets.py` |
 | REQ-16 to REQ-18, NFR-04 | `src/video.py`, `src/pipeline.py`, `src/viewer.py` | `tests/test_phase1_refactor.py`, `tests/test_viewer.py` |
 | REQ-04, REQ-19 | `benchmark.py` | `tests/test_benchmark.py` |
 | REQ-03, REQ-20 to REQ-24 | `app.py`, `src/viewer.py` | `tests/test_app.py`, `tests/test_viewer.py` |

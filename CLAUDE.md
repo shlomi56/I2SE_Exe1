@@ -55,6 +55,7 @@ I2SE_Ex1/
 │   ├── planes.py               # parse_points(): checks planes placed by clients; volume_orientation()
 │   ├── metrics.py              # LoadMonitor: one load sample per second, shared by all dashboards
 │   ├── scheduler.py            # RenderScheduler: CPU nearest + GPU trilinear threads, newest request wins
+│   ├── drags.py                # simulated drags of the 3D plane (port of the page's geometry; keep both in step)
 │   ├── loadgen.py              # simulated phones: python3 -m server.loadgen
 │   ├── capacity.py             # capacity sweep: python3 -m server.capacity
 │   ├── capacity_report.py      # writes docs/capacity/CAPACITY.md from the results
@@ -67,6 +68,7 @@ I2SE_Ex1/
     ├── test_phase1_refactor.py
     ├── test_validation_reporting.py  # non-isosceles triangles rejected; 5-point/unreadable rows reported
     ├── test_gpu_parity.py      # CPU vs. GPU parity, trilinear accuracy, batching
+    ├── test_size_buckets.py    # padded GPU working sizes: byte-identical output, new sizes not slower
     ├── test_concurrency.py     # many threads rendering at once, shared device volume
     ├── test_volume_store.py    # budget, LRU, pinning, concurrent loads
     ├── test_benchmark.py
@@ -140,8 +142,8 @@ Status: Phases 1–9 (including 3.5) are complete. Phase 10: documents are writt
 - **Gate:** numbers agree with a load test.
 
 ### Phase 9: Load Generator & Capacity Report — done
-- `python3 -m server.loadgen --clients N --fps M [--trilinear-ratio 0.2] [--ramp 20]`, easy to launch live next to real phones.
-- `python3 -m server.capacity` repeats the sweep (about 6 minutes, on an otherwise idle computer) and rewrites `docs/capacity/`.
+- `python3 -m server.loadgen --clients N --fps M [--trilinear-ratio 0.2] [--ramp 20] [--mode arbitrary]`, easy to launch live next to real phones.
+- `python3 -m server.capacity` repeats the sweep (about 8 minutes, on an otherwise idle computer) and rewrites `docs/capacity/`; `--arbitrary-only` repeats just the check with dragged 3D planes.
 - Capacity report: maximum resident volumes and concurrent clients (compute vs. 1 and 10 Gbps), from measured server throughput.
 - **Gate:** measured limits replace the calculated ones.
 

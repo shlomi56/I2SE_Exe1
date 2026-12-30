@@ -5,7 +5,7 @@ Over five structured phases—plus a critical mid-project optimization (**Phase 
 
 While every phase added major capabilities, the defining engineering lesson of this project came from **Phase 3.5**: proving through empirical benchmarking that naive GPU acceleration can be *slower* than an optimized CPU kernel, diagnosing the exact synchronization bottleneck, and engineering a batched GPU pipeline that delivered up to a **$10\times$ speedup**.
 
-Version 3 (Phases 6–10) then turned this single-user platform into a **multi-client server**. Phones join by QR code, a dashboard shows the load live, and a measured capacity report states what one machine can serve: **190 clients** at 10 slices per second each. The suite has grown to **439 tests**. See [Version 3](#version-3-from-one-user-to-many-phases-610).
+Version 3 (Phases 6–10) then turned this single-user platform into a **multi-client server**. Phones join by QR code, a dashboard shows the load live, and a measured capacity report states what one machine can serve: **190 clients** at 10 slices per second each. The suite has grown to **459 tests**. See [Version 3](#version-3-from-one-user-to-many-phases-610).
 
 ---
 
@@ -117,10 +117,11 @@ Phase 3.5 turned a simple feature upgrade into a genuine systems-engineering res
 * Updated the [SRS](SRS.md), [SDD](SDD.md) and [README](README.md), including a [cloud-scaling design](SDD.md#15-cloud-scaling-design) (design only).
 * Added a six-slide [presentation](docs/presentation.html) and a [demo runbook](docs/DEMO_RUNBOOK.md).
 
-### Phase 11: Interactive Plane on the Phone (`439 tests`)
+### Phase 11: Interactive Plane on the Phone (`459 tests`)
 * Phones show the volume's bounding box in 3D, and users drag the points of the cutting plane. The page stores the plane as a centre, directions and lengths, so every drag gives a valid triangle or trapezoid.
 * The server accepts 3 or 4 points next to the slice index, checks them, and limits images to 1024 × 1024 pixels.
 * **Found while testing:** the sample volumes do not store their axes in the usual order, so a plane of constant z in the MRHead volume is sagittal. The presets now use the orientation in the file header.
+* **Found by load-testing dragged planes:** Apple GPUs compile their operations again for every new image size, so a single phone dragging in trilinear could fill the GPU thread. The engine now pads each pass to a few fixed sizes: about 2 ms instead of 17 ms for a new size, with byte-identical images. The mixed load with dragged planes then held at 168 clients (150 in every repeat).
 
 ### What v3 taught us
 * **The fastest engine depends on the job.** The Phase 3.5 result decided the server design: Numba for nearest, the GPU for trilinear, each on its own thread.
@@ -131,7 +132,7 @@ Phase 3.5 turned a simple feature upgrade into a genuine systems-engineering res
 
 ## Final Project Snapshot
 * **Branch:** `main` (v2 and v3 merged)
-* **Test Suite:** **439 passed, 0 failed** (`python3 -m pytest -v`)
+* **Test Suite:** **459 passed, 0 failed** (`python3 -m pytest -v`)
 * **Entry Points:**
   * CLI: `python3 Ex0.py <file.nrrd> <file.csv> <file.mp4>`
   * Web UI: `streamlit run app.py`

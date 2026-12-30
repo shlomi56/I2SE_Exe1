@@ -72,11 +72,12 @@ I2SE_Ex1/
 │   ├── planes.py          # checks planes placed by phones
 │   ├── metrics.py         # load figures for the dashboard
 │   ├── network.py         # address detection and QR code
+│   ├── drags.py           # simulated drags of the 3D plane, for loadgen
 │   ├── loadgen.py         # simulated phones (python3 -m server.loadgen)
 │   ├── capacity.py        # capacity sweep (python3 -m server.capacity)
 │   └── static/            # phone page, QR page, dashboard
 ├── docs/                  # capacity report, presentation, demo runbook
-├── tests/                 # pytest suite (439 tests)
+├── tests/                 # pytest suite (459 tests)
 ├── benchmark_results/     # nearest-vs-trilinear comparison images
 └── data/                  # sample volumes (.nrrd) and cutting planes (.csv)
 ```
@@ -219,6 +220,7 @@ python3 -m server.loadgen --clients 130 --fps 10 --ramp 30 --duration 60
 | `--clients`, `--fps` | Number of simulated phones, and slider positions per second for each |
 | `--trilinear-ratio` | Share of clients using trilinear (default 0.2) |
 | `--ramp`, `--duration` | Seconds to add the clients, and seconds at full load |
+| `--mode arbitrary` | Drag the 3D cutting plane with 3 or 4 points, instead of scrubbing through the preset slices |
 | `--json FILE` | Save the summary |
 
 ### Measured capacity
@@ -228,7 +230,11 @@ python3 -m server.loadgen --clients 130 --fps 10 --ramp 30 --duration 60
 | 80% nearest / 20% trilinear, 10 slices/s | **190 clients** | 972 | 9,721 |
 | 80% nearest / 20% trilinear, 30 slices/s | **65 clients** | 324 | 3,240 |
 
-Rendering is the limit, not the network. The [capacity report](docs/capacity/CAPACITY.md) has all workloads, the service level and the method. The simulated clients ran on the server machine, so the measured numbers are conservative lower bounds. `python3 -m server.capacity` repeats the measurement in about six minutes.
+With random planes dragged in the 3D view instead of preset slices, the 10 slices/s load held at **168 clients** (150 in every repeat), at 4.5 KB per slice. Those planes have about half the pixels of the preset slices.
+
+> **Working sizes on Apple GPUs:** MPS compiles its operations again for every new tensor size, and a dragged plane changes size with almost every request. The engine therefore pads each GPU pass to a few fixed sizes. A trilinear slice of a new size now takes about 2 ms instead of 17 ms, and the images are byte-identical. See [SDD section 5.4](SDD.md#54-working-sizes-on-mps-phase-11).
+
+Rendering is the limit, not the network. The [capacity report](docs/capacity/CAPACITY.md) has all workloads, the service level and the method. The simulated clients ran on the server machine, so the measured numbers are conservative lower bounds. `python3 -m server.capacity` repeats the measurement in about eight minutes; `--arbitrary-only` repeats just the check with dragged 3D planes, in about two.
 
 ## Benchmark Results
 
@@ -275,7 +281,7 @@ Top: full slice with the zoom region outlined. Bottom: 8× zoom on the region wi
 ## Testing
 
 ```bash
-python3 -m pytest -v      # 439 tests
+python3 -m pytest -v      # 459 tests
 ```
 
 | File | Tests | Covers |
@@ -292,7 +298,8 @@ python3 -m pytest -v      # 439 tests
 | `tests/test_volume_store.py` | 14 | Memory budget, LRU eviction, volumes in use are kept, one shared load for concurrent callers. |
 | `tests/test_server.py` | 52 | Scheduler, address detection, message checking, dashboard figures, and a real server with 24 clients checking that each gets its own slice. |
 | `tests/test_interactive_plane.py` | 64 | Planes placed by phones: valid, invalid and oversized points, mixed shapes and modes, same image as the preset slice. |
-| `tests/test_loadgen.py` | 34 | Simulated phones, dropped positions and timeouts, Ctrl+C, capacity search and report. |
+| `tests/test_size_buckets.py` | 13 | Padding GPU passes to a few working sizes: byte-identical images, few sizes, new image sizes as fast as known ones. |
+| `tests/test_loadgen.py` | 41 | Simulated phones, simulated plane drags, dropped positions and timeouts, Ctrl+C, capacity search and report. |
 
 GPU tests run on the PyTorch CPU device and on every GPU found (`mps` / `cuda`). Tests that need the sample data are skipped if `data/` is missing. Server tests are skipped if the packages in `requirements-server.txt` are missing.
 

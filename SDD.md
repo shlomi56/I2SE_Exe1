@@ -182,6 +182,12 @@ The first GPU engine projected one plane per call. On Apple MPS it ran at 224 FP
 
 On Apple M4 (Onion, 120 planes) batching raised nearest from 224 to about 2,000 FPS and trilinear from 165 to about 1,000 FPS. Numba is still faster for nearest on this hardware, because PyTorch executes each step as a separate pass over the samples. The gain is small on the 500³ volume: frames are large, and the volume exceeds 2²⁴ voxels, which forces 64-bit index arithmetic on MPS. Full numbers are in the [README](README.md#benchmark-results).
 
+### 5.4 Working sizes on MPS (Phase 11)
+
+MPS compiles every operation again for each new tensor size. The planes of a CSV file share a few sizes, so this never showed. A plane dragged on a phone changes size with almost every request: one trilinear slice then took about 17 ms instead of 2, and a single phone could fill the GPU thread.
+
+On MPS, `_project_chunk_locked` therefore pads the number of rows, the row length and the output buffer with `_padded()`, which allows four sizes per power of two (…, 64, 80, 96, 112, 128, …). Padding rows have a row limit of −1, so none of their samples is valid, and all of them land in the dump element. The images are byte-identical. Each dimension grows by less than 25%, so a pass can use up to about 1.6 times `max_samples`. Each combination of working sizes is still compiled once, so the first drags after a server start are a little slower.
+
 ## 6. Video Output
 
 `StreamingVideoWriter(path, frame_size, fps, flip)` wraps `cv2.VideoWriter` (codec `mp4v`):
@@ -222,7 +228,7 @@ The CLI opens the writer with the size of the first valid plane and writes each 
 
 ## 9. Testing Strategy
 
-The suite has 439 tests (`python3 -m pytest -v`).
+The suite has 459 tests (`python3 -m pytest -v`).
 
 | Area | File | Approach |
 | :--- | :--- | :--- |
@@ -230,6 +236,7 @@ The suite has 439 tests (`python3 -m pytest -v`).
 | Refactor | `test_phase1_refactor.py` | Re-exports, `bool` results, flip in a decoded video |
 | Validation and reporting | `test_validation_reporting.py` | Non-isosceles triangles through validator, pipeline and CLI (including a spy proving the kernel is never called for them); 5-point and other unreadable rows through parser, logging, CLI and UI report |
 | Backend parity | `test_gpu_parity.py` | Numba vs. PyTorch on hand-made, random and real planes, on every available device; trilinear exactness on a linear volume; batching order and chunk boundaries |
+| Working sizes | `test_size_buckets.py` | Padded and unpadded passes compared byte by byte, on every device, for planes of unaligned size, alone and in batches; number of working sizes; on MPS, new sizes timed against known ones |
 | Benchmark | `test_benchmark.py` | Smoke run on a small synthetic dataset |
 | UI logic | `test_viewer.py` | Styling, scene, export checked by decoding the MP4 |
 | UI flows | `test_app.py` | Headless Streamlit runs: controls, dataset switching, export, benchmark, skipped-row banner |
@@ -382,6 +389,7 @@ Limits of the measurement:
 
 * The simulated clients ran on the server machine, so the server numbers are conservative lower bounds. The gain from moving them elsewhere is not known and may be modest, because a render thread was the bottleneck while the computer was at most half busy.
 * Round trips contain no network delay, and the network limits are calculated, not measured. They do not apply to Wi-Fi.
+* These limits are for preset slices. With random planes dragged in the 3D view (`server.capacity --arbitrary-only`, drags simulated by `server/drags.py`), the mixed load at 10 slices/s held at 168 clients, at 4.5 KB per slice. That is the edge; 150 clients held in every repeat. These planes have about half the pixels of the preset slices, and larger ones cost more.
 
 For planning, 70% of the limit is used: 133 clients for the mixed load.
 

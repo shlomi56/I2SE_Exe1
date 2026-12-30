@@ -24,7 +24,9 @@ import websockets  # noqa: E402
 
 from server import capacity, loadgen  # noqa: E402
 from server.capacity_report import MIXED, render_report  # noqa: E402
+from server.drags import DRAGS_PER_PRESET, MARGIN, Finger  # noqa: E402
 from server.loadgen import Counts, LoadSpec, SimulatedPhone, client_profile, run_load, summarize  # noqa: E402
+from server.planes import parse_points  # noqa: E402
 from src.projection_gpu import select_device  # noqa: E402
 from test_server import NAMES, live, store, volumes  # noqa: E402,F401  (fixtures: a real server on small volumes)
 
@@ -57,7 +59,7 @@ def test_clients_are_spread_over_volumes_and_modes(ratio):
 
 @pytest.mark.parametrize("arguments", [
     ["--clients", "0"], ["--fps", "0"], ["--fps", "nan"], ["--trilinear-ratio", "1.1"], ["--duration", "0"],
-    ["--duration", "inf"], ["--ramp", "-1"], ["--url", "ftp://host/"], ["--url", ""],
+    ["--duration", "inf"], ["--ramp", "-1"], ["--url", "ftp://host/"], ["--url", ""], ["--mode", "random"],
 ])
 def test_bad_arguments_are_rejected(arguments):
     with pytest.raises(SystemExit) as error:
@@ -67,6 +69,42 @@ def test_bad_arguments_are_rejected(arguments):
 
 def test_ramp_flag_works_with_and_without_a_number():
     assert [loadgen.parse_args(a).ramp for a in ([], ["--ramp"], ["--ramp", "7"])] == [0, 20, 7]
+
+
+def test_preset_slices_are_the_default():
+    assert loadgen.parse_args([]).mode == LoadSpec().mode == "preset"
+    assert loadgen.parse_args(["--mode", "arbitrary"]).mode == "arbitrary"
+
+
+# =========================================================================== dragging the 3D plane
+@pytest.mark.parametrize("shape, orientation", [([256, 256, 130], "PIR"), ([500, 500, 500], "LPS"),
+                                                ([900, 40, 12], "RAS")])
+def test_every_simulated_drag_sends_a_valid_plane(shape, orientation):
+    volume, counts, seen = dict(shape=shape, orientation=list(orientation)), Counter(), set()
+    reach = max(shape) * (1 + MARGIN) * 2
+    for seed in range(20):
+        finger = Finger(volume, 10, 1024, True, seed)
+        for _ in range(10 * DRAGS_PER_PRESET * 2):   # through at least one new preset
+            finger.advance()
+            points = finger.points()
+            parse_points(points)   # raises ValueError unless the server accepts it
+            assert all(abs(x) < reach for p in points for x in p)
+            counts[len(points)] += 1
+            seen.add(json.dumps(points))
+    assert min(counts[3], counts[4]) > 0.2 * sum(counts.values()) and len(seen) > 0.8 * sum(counts.values())
+
+
+def test_drags_are_smooth_repeatable_with_a_seed_and_different_without():
+    volume = dict(shape=[256, 256, 130], orientation=["P", "I", "R"])
+
+    def path(seed=None):
+        finger, points = Finger(volume, 100, 1024, True, seed), []
+        for _ in range(50):
+            finger.advance()
+            points.append(finger.points())
+        return points
+
+    assert path(1) == path(1) != path(2) and path() != path()
 
 
 def test_unreachable_server_is_reported(capsys):
@@ -188,6 +226,14 @@ def test_load_run_matches_the_server(live):  # noqa: F811
     assert not multiprocessing.active_children()
 
 
+def test_arbitrary_planes_run_against_the_server(live):  # noqa: F811
+    port, _ = live
+    result = run_load(LoadSpec(url=f"http://127.0.0.1:{port}/", clients=10, fps=10, trilinear_ratio=0.5, duration=2,
+                               processes=1, mode="arbitrary"))
+    assert result["errors"] == result["timeouts"] == 0 and result["connected"] == 10
+    assert result["modes"]["nearest"]["delivered_per_s"] > 0 and result["modes"]["trilinear"]["delivered_per_s"] > 0
+
+
 @pytest.mark.skipif(os.name == "nt", reason="POSIX signals")
 def test_ctrl_c_stops_all_processes_and_prints_the_summary(live, tmp_path):  # noqa: F811
     port, app = live
@@ -272,6 +318,21 @@ def test_report_contains_the_measured_numbers(tmp_path):
     assert "nearest p95 120 ms" in report
     capacity.write_steps(results, tmp_path / "steps.csv")
     assert len((tmp_path / "steps.csv").read_text().splitlines()) == 1 + 2 * len(sweeps)
+
+    assert "3D view:" not in report   # only if it was measured
+    results["arbitrary"] = dict(workload=MIXED, fps=10, max_clients=77, held=_step(77), date="2026-01-02",
+                                mean_pixels=dict(preset=100_000, arbitrary=50_000),
+                                steps=[_step(80, ["trilinear p95 130 ms"]), _step(77)])
+    report = render_report(results)
+    assert "**77 clients**" in report and "mean JPEG 10.0 KB" in report and "trilinear p95 130 ms" in report
+    assert f"| Clients, nearest only, 10 slices/s each | **150** | {link:,} |" in report   # the table is unchanged
+    assert "This is the edge" not in report
+    results["arbitrary"]["repeats"] = [dict(clients=n, failures=f) for n, f in
+                                       ((77, []), (77, ["trilinear p95 105 ms"]), (70, []), (60, []))]
+    assert "1 of 2 repeats at 77 clients held, and every one at up to **70** did" in render_report(results)
+    capacity.write_steps(results, tmp_path / "steps.csv")
+    rows = (tmp_path / "steps.csv").read_text().splitlines()
+    assert len(rows) == 1 + 2 * len(sweeps) + 2 and sum("arbitrary planes" in row for row in rows) == 2
 
 
 def test_memory_check_agrees_with_the_store(tmp_path):

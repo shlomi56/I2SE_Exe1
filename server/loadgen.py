@@ -1,12 +1,13 @@
 """Simulated phones for load tests and for the live demo.
 
     python3 -m server.loadgen --clients 50 --fps 10 [--trilinear-ratio 0.2] [--duration 30]
-                              [--ramp 20] [--url http://192.168.1.5:8000/]
+                              [--ramp 20] [--mode arbitrary] [--url http://192.168.1.5:8000/]
 
 Every client behaves like the phone page: it drags the slider at ``--fps``
 positions per second, has one request on its way at a time, and always asks for
 the newest position.  A position that a newer one overtakes while the client
-waits is never shown; it counts as *dropped*.  Clients report their round trips
+waits is never shown; it counts as *dropped*.  With ``--mode arbitrary`` it drags
+the 3D cutting plane instead of the slider (see ``drags.py``).  Clients report their round trips
 to the server, so the dashboard shows them exactly like real phones.
 """
 
@@ -26,9 +27,11 @@ from urllib.parse import urlsplit
 import numpy as np
 import websockets
 
+from .drags import Finger
 from .network import raise_file_limit
 
 MODES = ("nearest", "trilinear")
+REQUESTS = ("preset", "arbitrary")  # slices of the CSV file, or planes placed in the 3D view
 FRAME_HEADER = struct.Struct("<If")
 REPLY_TIMEOUT = 2.0            # seconds, as on the phone page
 RECONNECT_DELAY = 1.0
@@ -46,6 +49,7 @@ class LoadSpec:
     duration: float = 30.0     # seconds at full load, after the ramp
     ramp: float = 0.0          # seconds over which the clients join
     processes: int = 0         # 0: choose automatically
+    mode: str = "preset"       # one of REQUESTS
 
     def process_count(self):
         wanted = self.processes or min(MAX_PROCESSES, 1 + int(self.clients * self.fps // REQUESTS_PER_PROCESS))
@@ -154,10 +158,14 @@ class SimulatedPhone:
             await asyncio.sleep(RECONNECT_DELAY)
 
     async def _use(self, ws):
-        volumes = json.loads(await ws.recv())["volumes"]
+        hello = json.loads(await ws.recv())
+        volumes = hello["volumes"]
         volume, self.mode = client_profile(self.number, len(volumes), self.spec.trilinear_ratio)
         self.volume, self.planes = volumes[volume]["id"], volumes[volume]["planes"]
         self._position = self.number * 7
+        self._finger = None
+        if self.spec.mode == "arbitrary":
+            self._finger = Finger(volumes[volume], self.spec.fps, hello["max_side"], hello["flip"])
         self._waiting = None   # (seq, time sent) of the request on its way
         self._changed = False  # a newer position is waiting for the reply
         self.connected = True
@@ -180,6 +188,8 @@ class SimulatedPhone:
             counts.modes[self.mode]["offered"] += 1
             tick = tick + period if now - tick < 1.0 else now + period  # e.g. the laptop slept
             self._position += 1
+            if self._finger is not None:
+                self._finger.advance()
             if self._waiting is not None and now - self._waiting[1] > REPLY_TIMEOUT:
                 counts.timeouts += 1
                 self._waiting = None
@@ -192,10 +202,14 @@ class SimulatedPhone:
     async def _send(self, ws):
         self._seq += 1
         self._changed = False
+        request = dict(seq=self._seq, volume=self.volume, mode=self.mode)
+        if self._finger is not None:
+            request["points"] = self._finger.points()
+        else:
+            cycle = max(1, 2 * (self.planes - 1))  # to the last slice and back
+            step = self._position % cycle
+            request["index"] = min(step, cycle - step) % self.planes
         self._waiting = (self._seq, time.monotonic())
-        cycle = max(1, 2 * (self.planes - 1))  # to the last slice and back
-        step = self._position % cycle
-        request = dict(seq=self._seq, volume=self.volume, index=min(step, cycle - step) % self.planes, mode=self.mode)
         if self._report is not None:
             request["rtt"], self._report = self._report, None
         await ws.send(json.dumps(request))
@@ -252,10 +266,10 @@ def _worker(pipe, spec, numbers):
 
 
 def check_server(url):
-    """Volume ids the server offers; raises ConnectionError with a readable reason."""
+    """The volumes the server offers; raises ConnectionError with a readable reason."""
     async def hello():
         async with websockets.connect(websocket_url(url), compression=None, open_timeout=5) as ws:
-            return [v["id"] for v in json.loads(await asyncio.wait_for(ws.recv(), 5))["volumes"]]
+            return json.loads(await asyncio.wait_for(ws.recv(), 5))["volumes"]
 
     try:
         return asyncio.run(hello())
@@ -332,6 +346,9 @@ def parse_args(argv=None):
     parser.add_argument("--fps", type=float, default=LoadSpec.fps, help="slider positions per second and client")
     parser.add_argument("--trilinear-ratio", type=float, default=LoadSpec.trilinear_ratio,
                         help="share of clients that use trilinear, 0 to 1 (default: %(default)s)")
+    parser.add_argument("--mode", choices=REQUESTS, default=LoadSpec.mode,
+                        help="preset: scrub through the slices of the CSV file; arbitrary: drag the 3D cutting "
+                             "plane, with 3 or 4 points (default: %(default)s)")
     parser.add_argument("--duration", type=float, default=LoadSpec.duration, help="seconds at full load")
     parser.add_argument("--ramp", type=float, nargs="?", const=20.0, default=0.0, metavar="SECONDS",
                         help="let the clients join one by one over this time (20 if no number is given)")
@@ -371,7 +388,8 @@ def main(argv=None):
     if signal.getsignal(signal.SIGINT) == signal.SIG_IGN:  # inherited when a script starts this with '&'
         signal.signal(signal.SIGINT, signal.default_int_handler)
     spec = LoadSpec(**{k: v for k, v in vars(args).items() if k != "json"})
-    print(f"{spec.clients} clients at {spec.fps:g} slices/s, {spec.trilinear_ratio:.0%} trilinear. "
+    print(f"{spec.clients} clients at {spec.fps:g} slices/s, {spec.trilinear_ratio:.0%} trilinear, "
+          f"{'arbitrary planes' if spec.mode == 'arbitrary' else 'preset slices'}. "
           "Stop with Ctrl+C.", flush=True)
     try:
         result = run_load(spec, print_second)

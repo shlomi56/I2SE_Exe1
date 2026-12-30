@@ -1,11 +1,13 @@
 """Measure how many clients this machine can serve, and write the capacity report.
 
-    python3 -m server.capacity [--out docs/capacity] [--quick] [--report-only]
+    python3 -m server.capacity [--out docs/capacity] [--quick] [--arbitrary-only | --report-only]
 
 Starts a real server on a free port and raises the number of simulated phones
 until the service level is missed, for each workload and slider speed.  Writes
 ``results.json`` (everything), ``steps.csv`` (one row per load step) and
-``CAPACITY.md`` (the report).  Takes about six minutes; close other programs.
+``CAPACITY.md`` (the report).  Takes about eight minutes; close other programs.
+``--arbitrary-only`` repeats just the check with planes placed in the 3D view
+(about two minutes) and keeps the other results.
 """
 
 import argparse
@@ -24,10 +26,12 @@ from pathlib import Path
 
 import psutil
 
-from .loadgen import LoadSpec, run_load
+from .drags import Finger
+from .loadgen import LoadSpec, check_server, run_load
 
 ROOT = Path(__file__).resolve().parent.parent
 WORKLOADS = {"nearest only": 0.0, "80% nearest / 20% trilinear": 0.2, "trilinear only": 1.0}
+MIXED = "80% nearest / 20% trilinear"
 SPEEDS = (10, 30)              # slices per second and client
 SLA_P95_MS = 100.0
 SLA_DROPPED = 0.05
@@ -178,7 +182,7 @@ class ServerProcess:
         return times.user + times.system
 
 
-def measure(server, workload, fps, clients, seconds, phase):
+def measure(server, workload, fps, clients, seconds, phase, mode="preset"):
     """One load step: simulated phones plus the server's own busy figures."""
     settle, ramp = 1.0, 1.0
     cpu = []  # (time, server CPU seconds) at each second
@@ -187,7 +191,7 @@ def measure(server, workload, fps, clients, seconds, phase):
         cpu.append((time.monotonic(), server.cpu_seconds(), psutil.cpu_times()))
 
     spec = LoadSpec(url=server.url, clients=clients, fps=fps, trilinear_ratio=WORKLOADS[workload],
-                    duration=seconds, ramp=ramp)
+                    duration=seconds, ramp=ramp, mode=mode)
     result = run_load(spec, on_second, settle=settle)
     history = server.data()["history"][-(int(seconds) + 1):-1]
     begin, end = cpu[-int(seconds) - 1], cpu[-1]
@@ -205,24 +209,59 @@ def measure(server, workload, fps, clients, seconds, phase):
     return result
 
 
-def sweep(server, workload, fps, step_seconds, confirm_seconds):
+def sweep(server, workload, fps, step_seconds, confirm_seconds, mode="preset"):
     """Search for the limit, then hold it for longer; step down until it holds."""
-    print(f"{workload}, {fps} slices/s per client", flush=True)
+    print(f"{workload}, {fps} slices/s per client, {mode} planes", flush=True)
     steps = []
 
     def passes(clients):
-        steps.append(measure(server, workload, fps, clients, step_seconds, "search"))
+        steps.append(measure(server, workload, fps, clients, step_seconds, "search", mode))
         return not steps[-1]["failures"]
 
     limit = find_limit(passes, start=round((200 if workload == "trilinear only" else 900) / fps))
     while limit > 0:
-        steps.append(measure(server, workload, fps, limit, confirm_seconds, "confirm"))
+        steps.append(measure(server, workload, fps, limit, confirm_seconds, "confirm", mode))
         if not steps[-1]["failures"]:
             break
         limit = min(limit - 1, int(limit * 0.96))
     held = steps[-1] if limit else None
     return dict(workload=workload, fps=fps, max_clients=limit, held=held,
                 peak_per_s=max(s["delivered_per_s"] for s in steps), steps=steps)
+
+
+def mean_pixels(data_dir, volumes, fps):
+    """Mean output pixels per slice, with the clients spread evenly over the volumes."""
+    from src.pipeline import load_valid_planes
+    from src.viewer import sample_csv_name
+
+    from .planes import image_size, parse_points
+
+    def area(plane):
+        height, width = image_size(plane)
+        return height * width
+
+    preset, arbitrary = [], []
+    for volume in volumes:
+        planes = load_valid_planes(Path(data_dir) / sample_csv_name(volume["id"])).planes
+        preset.append(sum(map(area, planes)) / len(planes))
+        fingers = [Finger(volume, fps, 1024, True, seed) for seed in range(40)]
+        areas = []
+        for finger in fingers:
+            for _ in range(100):
+                finger.advance()
+                areas.append(area(parse_points(finger.points())))
+        arbitrary.append(sum(areas) / len(areas))
+    return dict(preset=round(sum(preset) / len(preset)), arbitrary=round(sum(arbitrary) / len(arbitrary)))
+
+
+def check_arbitrary(server, data_dir, step_seconds, confirm_seconds):
+    """The mixed load at the lower speed, with planes placed in the 3D view instead of preset slices."""
+    before = sum(lane["failed"] for lane in server.data()["lanes"].values())
+    result = sweep(server, MIXED, SPEEDS[0], step_seconds, confirm_seconds, mode="arbitrary")
+    failed = sum(lane["failed"] for lane in server.data()["lanes"].values()) - before
+    pixels = mean_pixels(data_dir, check_server(server.url), SPEEDS[0])
+    return dict(result, date=time.strftime("%Y-%m-%d"), step_seconds=step_seconds, confirm_seconds=confirm_seconds,
+                failed_renders=failed, mean_pixels=pixels)
 
 
 def _cpu_name():
@@ -241,6 +280,7 @@ def run_all(data_dir, step_seconds, confirm_seconds):
         sweeps = [sweep(server, workload, fps, step_seconds, confirm_seconds)
                   for workload in WORKLOADS for fps in SPEEDS]
         failed = sum(lane["failed"] for lane in server.data()["lanes"].values())
+        arbitrary = check_arbitrary(server, data_dir, step_seconds, confirm_seconds)
     print("Memory check", flush=True)
     checks = []
     largest = max(data["volumes"], key=lambda v: v["nbytes"])
@@ -257,7 +297,7 @@ def run_all(data_dir, step_seconds, confirm_seconds):
         step_seconds=step_seconds, confirm_seconds=confirm_seconds,
         device=data["memory"]["device"], budget_bytes=data["memory"]["budget_bytes"],
         volumes=[{k: v[k] for k in ("id", "shape", "nbytes")} for v in data["volumes"]],
-        memory_checks=checks, failed_renders=failed, sweeps=sweeps)
+        memory_checks=checks, failed_renders=failed, sweeps=sweeps, arbitrary=arbitrary)
 
 
 # ----------------------------------------------------------------------------- command line
@@ -268,9 +308,10 @@ def write_steps(results, path):
     with open(path, "w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, columns, extrasaction="ignore")
         writer.writeheader()
-        for one in results["sweeps"]:
+        for one in [*results["sweeps"], *([results["arbitrary"]] if "arbitrary" in results else [])]:
+            suffix = ", arbitrary planes" if one is results.get("arbitrary") else ""
             for step in one["steps"]:
-                writer.writerow(dict(step, fps=one["fps"], clients=step["spec"]["clients"],
+                writer.writerow(dict(step, workload=one["workload"] + suffix, fps=one["fps"], clients=step["spec"]["clients"],
                                      failures="; ".join(step["failures"])))
 
 
@@ -279,14 +320,24 @@ def main(argv=None):
     parser.add_argument("--data", default=str(ROOT / "data"), help="folder with .nrrd and .csv files")
     parser.add_argument("--out", default=str(ROOT / "docs" / "capacity"))
     parser.add_argument("--quick", action="store_true", help="short steps: a rough answer")
+    parser.add_argument("--arbitrary-only", action="store_true",
+                        help="measure only planes placed in the 3D view and add them to results.json")
     parser.add_argument("--report-only", action="store_true", help="rewrite the report from results.json")
     args = parser.parse_args(argv)
     out = Path(args.out)
-    if args.report_only:
+    seconds = (2, 3) if args.quick else (4, 12)
+    if args.report_only or args.arbitrary_only:
         results = json.loads((out / "results.json").read_text(encoding="utf-8"))
+    if args.report_only:
+        pass
     else:
         try:
-            results = run_all(args.data, *((2, 3) if args.quick else (4, 12)))
+            if args.arbitrary_only:
+                with ServerProcess(args.data) as server:
+                    time.sleep(1)
+                    results["arbitrary"] = check_arbitrary(server, args.data, *seconds)
+            else:
+                results = run_all(args.data, *seconds)
         except (ConnectionError, RuntimeError) as err:
             print(f"Error: {err}", file=sys.stderr)
             return 1

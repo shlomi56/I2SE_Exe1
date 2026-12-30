@@ -20,6 +20,10 @@ Memory: a :class:`DeviceVolume` holds one zero-padded copy of the volume in its
 own dtype (uint8 in the pipeline, i.e. ~1 byte per voxel) and can be shared by
 any number of projectors, e.g. nearest and trilinear.
 
+Working sizes: on MPS the tensors of a pass are padded to a few fixed sizes
+(``_padded``), because MPS compiles every operation again for each new size.
+The padding never reaches the output.
+
 Thread safety: device passes are serialised by a process-wide lock, held for
 one chunk at a time, so projectors may be used from several threads.
 """
@@ -165,6 +169,12 @@ def device_volume_nbytes(shape, device_name, itemsize=1):
     return voxels * (itemsize + extra)
 
 
+def _padded(n):
+    """``n`` rounded up to one of four sizes per power of two, i.e. by less than 25%: 8, 10, 12, 14, 16, 20, ..."""
+    step = max(1, 1 << max(0, int(n - 1).bit_length() - 3))
+    return -(-int(n) // step) * step
+
+
 class DeviceVolume:
     """One zero-padded volume on a torch device, shareable between projectors.
 
@@ -235,6 +245,7 @@ class TorchProjector:
         self._padded_shape = volume.padded_shape
         self._padded_flat = volume.flat
         self._use_grid_sample = uses_grid_sample(self.device_name)
+        self._pad_sizes = self.device_name == "mps"  # see _project_chunk_locked
         # float32 index arithmetic is exact only below 2**24 elements.
         self._f32_index = self.device_name == "mps" and self._padded_flat.numel() < (1 << 24)
 
@@ -343,12 +354,21 @@ class TorchProjector:
             out_size += height * width
 
         dev, dt = self.device, self.dtype
+        length = int(max(int(rows[4].max()) for _, rows in chunk)) + 1
+        total = out_size
+        if self._pad_sizes:
+            # MPS compiles every operation again for each new tensor size, which takes longer
+            # than the projection.  Rounding the sizes up leaves only a few different ones.
+            n_rows = sum(len(part) for part in ints)
+            extra = _padded(n_rows) - n_rows
+            length, total = _padded(length), _padded(out_size)
+            floats.append(np.zeros((extra, 6)))
+            ints.append(np.tile(np.array([-1, 0, 0, 0, 0], dtype=np.int64), (extra, 1)))  # limit -1: no valid sample
         # Two host->device copies per chunk.
         f = torch.as_tensor(np.concatenate(floats), dtype=dt, device=dev)
         i = torch.as_tensor(np.concatenate(ints), device=dev)
         row_a1, row_dir = f[:, :3], f[:, 3:]
         row_limit, offset_floor, round_mode, row_width, row_base = i.unbind(1)
-        length = int(max(int(rows[4].max()) for _, rows in chunk)) + 1
 
         x1 = torch.arange(length, device=dev)
         pos = row_a1[:, None, :] + x1.to(dt)[None, :, None] * row_dir[:, None, :]  # (R, L, 3)
@@ -371,10 +391,10 @@ class TorchProjector:
 
         # No boolean indexing (it forces a device sync): every grid sample is
         # scattered, invalid ones into a trailing dump slot that is discarded.
-        target = torch.where(valid, row_base[:, None] + x_idx, torch.full_like(x_idx, out_size))
-        out = torch.zeros(out_size + 1, dtype=torch.float32, device=dev)
+        target = torch.where(valid, row_base[:, None] + x_idx, torch.full_like(x_idx, total))
+        out = torch.zeros(total + 1, dtype=torch.float32, device=dev)
         out.scatter_(0, target.reshape(-1), values.reshape(-1).to(torch.float32))
-        host = out[:out_size].cpu().numpy()  # the one device->host copy
+        host = out.cpu().numpy()  # the one device->host copy
         return [host[start:start + h * w].reshape(h, w) for start, h, w in shapes]
 
     # ------------------------------------------------------------------ public
