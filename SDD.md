@@ -228,7 +228,7 @@ The CLI opens the writer with the size of the first valid plane and writes each 
 
 ## 9. Testing Strategy
 
-The suite has 463 tests (`python3 -m pytest -v`).
+The suite has 466 tests (`python3 -m pytest -v`).
 
 | Area | File | Tests | Approach |
 | :--- | :--- | ---: | :--- |
@@ -239,7 +239,7 @@ The suite has 463 tests (`python3 -m pytest -v`).
 | Working sizes | `test_size_buckets.py` | 13 | Padded and unpadded passes compared byte by byte, on every device, for planes of unaligned size, alone and in batches; number of working sizes; on MPS, new sizes timed against known ones |
 | Benchmark | `test_benchmark.py` | 4 | Smoke run on a small synthetic dataset |
 | UI logic | `test_viewer.py` | 17 | Styling, scene, export checked by decoding the MP4 |
-| UI flows | `test_app.py` | 7 | Headless Streamlit runs: controls, dataset switching, export, benchmark, skipped-row banner |
+| UI flows | `test_app.py` | 10 | Headless Streamlit runs: controls, dataset switching, export, benchmark, skipped-row banner |
 | Concurrency | `test_concurrency.py` | 6 | Many threads render at once and every image is compared with the single-threaded result |
 | Volume memory | `test_volume_store.py` | 14 | Budget, eviction order, pinning, one shared load for concurrent callers |
 | Server and dashboard | `test_server.py` | 55 | Scheduler with a blocked render thread; a real server on a free port with 24 WebSocket clients, each checking that it gets the slice it asked for |
@@ -291,7 +291,7 @@ The output is unchanged and the speed is the same or slightly better. Devices th
 
 * **Catalogue.** `register()` reads only the NRRD header, so the size in memory is known before loading.
 * **Planes.** A volume is registered with a planes CSV or with a list of planes. For a volume without a CSV, the server generates an axial sweep (`axial_planes()` in `server/planes.py`): one plane per voxel layer along the body axis given by the file header, in the position of the phone page's "Axial" preset. A CSV that exists but has no valid plane is still an error, and the volume is skipped.
-* **Budget.** Each volume counts with its copy in main memory and its copy for the GPU. The default is 8 GB, or half of the main memory if that is less.
+* **Budget.** Each volume counts with its copy in main memory and its copy for the GPU. The default is 8 GB, or half of the main memory if that is less. The eight sample volumes take 1,082 MB on MPS: 17.6 MB for each of the four 256×256×130 volumes and 253 MB for each of the four 500³ volumes.
 * **Use.** `with store.acquire(id) as volume:` pins the volume, so it cannot be evicted while it is being sliced. Callers that need the same missing volume wait for one shared load. Loading happens outside the lock, so other volumes stay available.
 * **Eviction.** When a new volume does not fit, the least recently used volumes that are not pinned are evicted. If pinned volumes fill the budget, the caller waits, and gets `VolumeBudgetError` after a timeout.
 
@@ -394,6 +394,7 @@ Limits of the measurement:
 * The simulated clients ran on the server machine, so the server numbers are conservative lower bounds. The gain from moving them elsewhere is not known and may be modest, because a render thread was the bottleneck while the computer was at most half busy.
 * Round trips contain no network delay, and the network limits are calculated, not measured. They do not apply to Wi-Fi.
 * These limits are for preset slices. With random planes dragged in the 3D view (`server.capacity --arbitrary-only`, drags simulated by `server/drags.py`), the mixed load at 10 slices/s held at 168 clients, at 4.5 KB per slice. That is the edge; 150 clients held in every repeat. The check now makes such repeats by itself, on a freshly started server. Other programs matter: two later runs reached 182 clients on an idle computer (3 of 3 repeats), but only 117, with repeats failing down to 75, while other work ran on it. These planes have about half the pixels of the preset slices, and larger ones cost more.
+* The measurements above used the original five sample volumes, one of them 500³. Since then `data/` has eight, four of them 500³, and new clients are spread evenly over them, so slices are larger on average. In short checks (about 10 seconds per step, mixed load at 10 slices/s) with all eight, preset slices met the service level at 130 clients (trilinear p95 88 ms) but not at 150, and dragged planes at 50 clients (65 ms) but not at 70. Running `server.capacity` with the default folder now measures this heavier load.
 
 For planning, 70% of the limit is used: 133 clients for the mixed load.
 

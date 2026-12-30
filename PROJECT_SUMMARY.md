@@ -130,6 +130,7 @@ Phase 3.5 turned a simple feature upgrade into a genuine systems-engineering res
 * Rewrote `data/edge_cases.csv`, which came with another point order and referred to files that are not in this repository.
 * `server.capacity` now repeats the dragged-plane check by itself. The repeats behind the "150 in every repeat" figure had been run by hand.
 * Afterwards (`463 tests`): the server no longer skips volumes without a planes CSV. It generates axial preset slices for them.
+* Three synthetic 500³ volumes (nautilus, pomegranate, gyroid bone) joined the sample data: eight volumes, 1,082 MB when loaded (`466 tests`). The capacity figures in this document were measured with the original five.
 
 ### What v3 taught us
 * **The fastest engine depends on the job.** The Phase 3.5 result decided the server design: Numba for nearest, the GPU for trilinear, each on its own thread.
@@ -140,13 +141,13 @@ Phase 3.5 turned a simple feature upgrade into a genuine systems-engineering res
 
 ## Final Project Snapshot
 * **Branch:** `main` (v2 and v3 merged)
-* **Test Suite:** **463 passed, 0 failed** (`python3 -m pytest -v`)
+* **Test Suite:** **466 passed, 0 failed** (`python3 -m pytest -v`)
 * **Entry Points:**
   * CLI: `python3 Ex0.py <file.nrrd> <file.csv> <file.mp4>`
   * Web UI: `streamlit run app.py`
   * Benchmarks: `python3 benchmark.py <file.nrrd> <file.csv>`
   * Multi-client server: `python3 -m server`
-  * Load generator: `python3 -m server.loadgen --clients 130 --fps 10 --ramp 30`, or `--mode arbitrary` for planes dragged in 3D
+  * Load generator: `python3 -m server.loadgen --clients 100 --fps 10 --ramp 30`, or `--mode arbitrary` for planes dragged in 3D
   * Capacity sweep: `python3 -m server.capacity`, or `--arbitrary-only` for dragged planes only
 
 ---

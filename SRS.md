@@ -27,7 +27,7 @@ Companion documents: [Software Design Document (SDD)](SDD.md) · [README](README
 * **Operating Environment:** Python 3.9+ on macOS, Linux or Windows with `numpy`, `numba`, `pynrrd`, `opencv-python`, `torch`, `streamlit` and `plotly`. The server also needs the packages in `requirements-server.txt`. A GPU (Apple Silicon or NVIDIA) is optional.
 * **Constraints:**
   * The v1 command-line format and the v1 public Python functions must keep working unchanged.
-  * Generated videos, the virtual environment and new data files are not added to version control. The five sample volumes and their plane files are part of the repository.
+  * Generated videos, the virtual environment and new data files are not added to version control. The eight sample volumes and the plane files are part of the repository; three of the volumes have no plane file.
 * **Assumptions:**
   * Plane coordinates are voxel indices of the volume, not physical (millimetre) positions.
   * A 4-point row lists its points in the order `a1, a2, b, c`.

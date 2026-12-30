@@ -33,6 +33,8 @@ from src.viewer import (
 ROOT = Path(__file__).resolve().parent
 DATA_DIR = ROOT / "data"
 DEFAULT_DATASET = "onion"
+# Sample volumes without planes of their own: use those of a volume with the same size and orientation.
+BORROWED_CSV = dict.fromkeys(("nautilus", "pomegranate", "gyroid_bone"), "croissant.csv")
 
 st.set_page_config(page_title="Volume Slicer", page_icon=":material/view_in_ar:", layout="wide")
 
@@ -76,7 +78,7 @@ def choose_dataset():
     source = st.sidebar.radio("Source", sources, horizontal=True, key="source")
 
     def default_csv(volume_name):
-        name = sample_csv_name(volume_name)
+        name = BORROWED_CSV.get(volume_name) or sample_csv_name(volume_name)
         return name if name in csvs else csvs[0]
 
     def follow_volume():  # picking a sample volume also picks its matching CSV

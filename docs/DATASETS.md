@@ -2,6 +2,14 @@
 
 The volumes and plane files in `data/`. Each picture shows axial, coronal, sagittal and oblique slices. See the [README](../README.md#sample-data) for a short overview.
 
+| Memory in the server (Apple GPU) | Per volume | Together |
+| :--- | ---: | ---: |
+| 4 volumes of 256 x 256 x 130 | 17.6 MB | 70 MB |
+| 4 volumes of 500 x 500 x 500 | 253.0 MB | 1,012 MB |
+| **All 8** | | **1,082 MB** |
+
+Each volume counts with one copy in main memory and one for the GPU.
+
 ## 1. Biscuit Cake
 <img width="1760" height="506" alt="biscuit_cake" src="https://github.com/user-attachments/assets/db6d4822-0951-46d1-9078-08ab6acaf1ab" />
 
@@ -52,7 +60,44 @@ The volumes and plane files in `data/`. Each picture shows axial, coronal, sagit
 
 ---
 
+## 6. Nautilus
+<img width="1760" height="506" alt="nautilus" src="images/nautilus.png" />
+
+A chambered shell: the sagittal slice shows the spiral.
+
+* **File:** `nautilus.nrrd` (no planes file; the server generates 500 axial slices)
+* **Dimensions:** 500 x 500 x 500
+* **Voxel Size:** 0.37 x 0.37 x 0.37 mm
+* **Type:** uint8 (synthetic)
+
+---
+
+## 7. Pomegranate
+<img width="1760" height="506" alt="pomegranate" src="images/pomegranate.png" />
+
+Seeds in chambers inside a rind.
+
+* **File:** `pomegranate.nrrd` (no planes file; the server generates 500 axial slices)
+* **Dimensions:** 500 x 500 x 500
+* **Voxel Size:** 0.37 x 0.37 x 0.37 mm
+* **Type:** uint8 (synthetic)
+
+---
+
+## 8. Gyroid Bone
+<img width="1760" height="506" alt="gyroid_bone" src="images/gyroid_bone.png" />
+
+A gyroid lattice in a round shell, with nested rings in the centre.
+
+* **File:** `gyroid_bone.nrrd` (no planes file; the server generates 500 axial slices)
+* **Dimensions:** 500 x 500 x 500
+* **Voxel Size:** 0.37 x 0.37 x 0.37 mm
+* **Type:** uint8 (synthetic)
+
+---
+
 ## Extra plane files
 
+* **`croissant.csv`** also fits volumes 6 to 8, which have the same size and orientation. The web UI selects it for them; use it in the CLI too.
 * **`edge_cases.csv`**: 16 rows for the 256 x 256 x 130 volumes. 8 are rendered, including an oblique plane, planes partly and completely outside the volume, and a plane without area. The other 8 are skipped: 4 have invalid geometry and 4 are unreadable. Comments in the file explain each row.
 * **`lecturer_example.csv`**: 4 rows, of which 2 are skipped. Line 4 is a triangle that is not isosceles. Line 5 is a trapezoid whose legs differ (300 and 400) when its points are read in the order `a1, a2, b, c`, which this project uses.

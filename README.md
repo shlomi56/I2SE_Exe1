@@ -22,7 +22,7 @@ Measured on one Apple M4 with 16 GB of memory:
 | Local speed on a 500³ volume, CPU nearest | **2,390 FPS** (required: 30, target: 100) |
 | Local speed on a 256×256×130 volume, GPU trilinear | **944 FPS** |
 
-The [capacity report](docs/capacity/CAPACITY.md) explains the workloads, the service level and the method.
+The client limits were measured with the original five sample volumes. Three larger ones were added since, so the default server now reaches its limit earlier ([details](SDD.md#14-capacity-model-phase-9)). The [capacity report](docs/capacity/CAPACITY.md) explains the workloads, the service level and the method.
 
 ## Quick Start
 
@@ -72,7 +72,7 @@ The [demo runbook](docs/DEMO_RUNBOOK.md) has the rehearsal checklist, the runnin
 4. **Add simulated phones** from a second terminal. Ctrl+C stops them.
 
 ```bash
-python3 -m server.loadgen --clients 130 --fps 10 --ramp 30 --duration 60    # preset slices
+python3 -m server.loadgen --clients 100 --fps 10 --ramp 30 --duration 60    # preset slices
 python3 -m server.loadgen --mode arbitrary --clients 50 --duration 30       # planes dragged in 3D
 ```
 
@@ -151,6 +151,11 @@ Frames per second, median of 5 runs on an Apple M4 (macOS 26.7, Python 3.9.6, Py
 | `biscuit_cake.nrrd` | `biscuit_cake.csv` (120) | 256×256×130 | uint16 |
 | `MRHead_1.nrrd` | `head.csv` (280) | 256×256×130 | int16 |
 | `croissant.nrrd` | `croissant.csv` (100) | 500×500×500 | uint8 |
+| `nautilus.nrrd` | none | 500×500×500 | uint8 |
+| `pomegranate.nrrd` | none | 500×500×500 | uint8 |
+| `gyroid_bone.nrrd` | none | 500×500×500 | uint8 |
+
+The server loads all eight at start, using 1,082 MB of its memory budget (Apple GPU), and generates 500 axial slices for each volume without a CSV. The web UI uses `croissant.csv` for those three, which was made for the same size. Use it in the CLI too.
 
 `edge_cases.csv` and `lecturer_example.csv` show how invalid rows are handled. [docs/DATASETS.md](docs/DATASETS.md) has pictures, voxel sizes and details.
 
@@ -161,14 +166,14 @@ Frames per second, median of 5 runs on an Apple M4 (macOS 26.7, Python 3.9.6, Py
 | What it is | A command-line script | A modular engine with GPU support, benchmarks and a web UI | A server for many phones at once |
 | Users | One, offline | One, interactive | Many, live, on different volumes |
 | Key result | 1,967 FPS on a 500³ volume | 944 FPS trilinear on the GPU | About 190 clients on preset slices |
-| Automated tests | 133 | 269 | 463 |
+| Automated tests | 133 | 269 | 466 |
 
 The version 1 command still works unchanged. The [project summary](PROJECT_SUMMARY.md) covers every phase: what was built, what went wrong and what was learned.
 
 ## Tests
 
 ```bash
-python3 -m pytest -v      # 463 tests
+python3 -m pytest -v      # 466 tests
 ```
 
 Tests are skipped if they need a GPU, sample data or server packages that are missing. [SDD section 9](SDD.md#9-testing-strategy) lists what each file covers.

@@ -59,6 +59,16 @@ def test_switching_volume_follows_csv_and_clamps_slice():
 
 
 @needs_samples
+@pytest.mark.parametrize("volume", ["nautilus", "pomegranate", "gyroid_bone"])
+def test_volumes_without_csv_borrow_the_croissant_planes(volume):
+    at = _app()
+    at.selectbox(key="sample_volume").set_value(volume).run()
+    _no_errors(at)
+    assert at.selectbox(key="sample_csv").value == "croissant.csv"
+    assert "100 planes" in at.caption[0].value
+
+
+@needs_samples
 def test_export_produces_downloadable_mp4():
     at = _app()
     at.button(key="export").click().run()

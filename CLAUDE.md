@@ -13,7 +13,7 @@ v3 (merged to `main`, developed on branches `feature/v3-server` and `feature/v3-
 1. **Backwards Compatibility:** `Ex0.py` MUST remain a working CLI entry point (`python3 Ex0.py <file.nrrd> <file.csv> <file.mp4>`) and re-export the original public functions (`project_plane_kernel`, `validate_plane_geometry`, `parse_csv_planes`, `normalize_volume_to_uint8`, `run_pipeline`, `main`) so existing scripts and imports never break.
 2. **Preserve Mirroring Fix:** Video export MUST apply `cv2.flip(frame, 1)` by default (configurable via UI/CLI toggle) so output videos are not mirrored.
 3. **Test Gate:** Always run `python3 -m pytest -v` inside `.venv` after making changes. Every phase must end with 100% passing tests.
-4. **Git Hygiene:** Never stage or commit `.nrrd`, `.mp4`, `data/`, or `.venv/` files. (Note: the sample `data/` files predate this rule and are already tracked; do not add new ones.)
+4. **Git Hygiene:** Never stage or commit `.nrrd`, `.mp4`, `data/`, or `.venv/` files. (Note: the 8 sample volumes and their planes are the only exception. `nautilus`, `pomegranate` and `gyroid_bone` were added at the user's request; do not add new ones.)
 5. **One Phase at a Time:** Only implement the phase explicitly requested by the user. Do not jump ahead to later phases.
 6. **Thread Safety:** Never call `_project_plane_numba` directly; concurrent calls abort the process. Use `project_plane_kernel`, which holds the lock.
 7. **4-Point Row Order:** `a1, a2, b, c`, as defined by the assignment PDF (Q&A #1). Do not change it.
@@ -34,7 +34,7 @@ I2SE_Ex1/
 ├── PROJECT_SUMMARY.md          # Engineering retrospective
 ├── CLAUDE.md                   # This file
 ├── professor_expansion_guidelines.md  # background for v3; historical, do not edit
-├── data/                       # tracked sample volumes and planes; add no new files
+├── data/                       # 8 tracked sample volumes (1,082 MB when loaded) and planes; add no new files
 ├── benchmark_results/          # Committed nearest-vs-trilinear comparison PNGs (used by PROJECT_SUMMARY.md)
 ├── src/
 │   ├── __init__.py

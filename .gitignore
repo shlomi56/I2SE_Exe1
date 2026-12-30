@@ -3,7 +3,7 @@
 __pycache__/
 .pytest_cache/
 
-# Generated media / data (never commit; sample data/ files are already tracked)
+# Generated media / data (never commit; the 8 sample volumes in data/ are tracked on purpose)
 *.mp4
 *.mov
 *.nrrd
