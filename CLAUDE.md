@@ -81,7 +81,7 @@ I2SE_Ex1/
 
 ## Phased Execution Plan
 
-Status: Phases 1–9 (including 3.5) are complete. Phase 10: documents are written; the rehearsal on the demo network and the backup video are still open. Phase 11 is implemented on `feature/v3-interactive-plane`, not yet merged.
+Status: Phases 1–9 (including 3.5) are complete. Phase 10: documents are written; the rehearsal on the demo network and the backup video are still open. Phase 11 is complete, tested on an iPhone and merged into `main`.
 
 ### Phase 1: Modular Refactor (Zero-Regression) — done
 - Split `Ex0.py` into `src/io_utils.py`, `src/geometry.py`, `src/projection_cpu.py`, and `src/video.py`.
