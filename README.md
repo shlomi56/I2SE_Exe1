@@ -69,13 +69,14 @@ I2SE_Ex1/
 ├── server/                # multi-client server (python3 -m server)
 │   ├── app.py             # phone page, QR page, dashboard and WebSocket
 │   ├── scheduler.py       # CPU and GPU render threads, newest request wins
+│   ├── planes.py          # checks planes placed by phones
 │   ├── metrics.py         # load figures for the dashboard
 │   ├── network.py         # address detection and QR code
 │   ├── loadgen.py         # simulated phones (python3 -m server.loadgen)
 │   ├── capacity.py        # capacity sweep (python3 -m server.capacity)
 │   └── static/            # phone page, QR page, dashboard
 ├── docs/                  # capacity report, presentation, demo runbook
-├── tests/                 # pytest suite (375 tests)
+├── tests/                 # pytest suite (439 tests)
 ├── benchmark_results/     # nearest-vs-trilinear comparison images
 └── data/                  # sample volumes (.nrrd) and cutting planes (.csv)
 ```
@@ -199,6 +200,8 @@ The computer and the phones must be on the same network. If macOS asks, allow in
 
 **2. Open the dashboard** on the projector: <http://127.0.0.1:8000/dashboard>. Visitors scan its QR code, or the full-screen one at <http://127.0.0.1:8000/join>.
 
+On the phone, drag the orange points to tilt and resize the cutting plane, drag the white centre to move it along its normal, and drag anywhere else to turn the box. "3 pts" and "4 pts" choose a triangle or a trapezoid. "Preset slices" switches to a slider through the planes of the CSV file.
+
 **3. Add simulated phones** (terminal 2). They join one by one over 30 seconds, next to the real phones. Ctrl+C stops them.
 ```bash
 python3 -m server.loadgen --clients 130 --fps 10 --ramp 30 --duration 60
@@ -272,7 +275,7 @@ Top: full slice with the zoom region outlined. Bottom: 8× zoom on the region wi
 ## Testing
 
 ```bash
-python3 -m pytest -v      # 375 tests
+python3 -m pytest -v      # 439 tests
 ```
 
 | File | Tests | Covers |
@@ -288,6 +291,7 @@ python3 -m pytest -v      # 375 tests
 | `tests/test_concurrency.py` | 6 | Many threads rendering at once give the same images as one thread, on every engine. |
 | `tests/test_volume_store.py` | 14 | Memory budget, LRU eviction, volumes in use are kept, one shared load for concurrent callers. |
 | `tests/test_server.py` | 52 | Scheduler, address detection, message checking, dashboard figures, and a real server with 24 clients checking that each gets its own slice. |
+| `tests/test_interactive_plane.py` | 64 | Planes placed by phones: valid, invalid and oversized points, mixed shapes and modes, same image as the preset slice. |
 | `tests/test_loadgen.py` | 34 | Simulated phones, dropped positions and timeouts, Ctrl+C, capacity search and report. |
 
 GPU tests run on the PyTorch CPU device and on every GPU found (`mps` / `cuda`). Tests that need the sample data are skipped if `data/` is missing. Server tests are skipped if the packages in `requirements-server.txt` are missing.

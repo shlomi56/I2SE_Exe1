@@ -52,6 +52,7 @@ I2SE_Ex1/
 ├── server/                     # Multi-client server: python3 -m server [--host H] [--port P]
 │   ├── __main__.py             # CLI: preload data/, print the QR code, run uvicorn
 │   ├── app.py                  # FastAPI app: phone page, /join (QR), /dashboard, /healthz, /ws
+│   ├── planes.py               # parse_points(): checks planes placed by clients; volume_orientation()
 │   ├── metrics.py              # LoadMonitor: one load sample per second, shared by all dashboards
 │   ├── scheduler.py            # RenderScheduler: CPU nearest + GPU trilinear threads, newest request wins
 │   ├── loadgen.py              # simulated phones: python3 -m server.loadgen
@@ -71,6 +72,7 @@ I2SE_Ex1/
     ├── test_benchmark.py
     ├── test_viewer.py
     ├── test_loadgen.py         # load generator, capacity arithmetic and report
+    ├── test_interactive_plane.py  # planes placed by clients: checks, mixed-shape batches, live WebSockets
     ├── test_server.py          # scheduler, LAN address, live WebSocket clients (skips without server deps)
     └── test_app.py             # headless Streamlit AppTest
 ```
@@ -79,7 +81,7 @@ I2SE_Ex1/
 
 ## Phased Execution Plan
 
-Status: Phases 1–9 (including 3.5) are complete. Phase 10: documents are written; the rehearsal on the demo network and the backup video are still open.
+Status: Phases 1–9 (including 3.5) are complete. Phase 10: documents are written; the rehearsal on the demo network and the backup video are still open. Phase 11 is implemented on `feature/v3-interactive-plane`, not yet merged.
 
 ### Phase 1: Modular Refactor (Zero-Regression) — done
 - Split `Ex0.py` into `src/io_utils.py`, `src/geometry.py`, `src/projection_cpu.py`, and `src/video.py`.
@@ -146,3 +148,8 @@ Status: Phases 1–9 (including 3.5) are complete. Phase 10: documents are writt
 ### Phase 10: Demo & Documentation
 - Update `SDD.md` (server, capacity model, cloud design), `SRS.md`, `README.md` ("Run the live demo"); about six slides; backup video of the load test.
 - **Gate:** full rehearsal on the demo network.
+
+### Phase 11: Interactive Plane on the Phone
+- Slice requests accept `points` (`[a, b, c]` or `[a1, a2, b, c]`) instead of `index`, which stays unchanged. `server/planes.py` checks geometry and limits images to 1024 × 1024 pixels.
+- Phone page: 3D box on a plain canvas (no libraries), draggable points and centre, 3/4-point modes, anatomical presets, and the preset slider.
+- **Gate:** full suite passes, and the page works on a real phone.

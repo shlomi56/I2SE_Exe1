@@ -1,8 +1,11 @@
 """FastAPI application: phone page, join page, load dashboard, and the slice WebSocket.
 
 WebSocket protocol (``/ws``)
-    server -> client, text:    {"type": "hello", "start": id, "volumes": [{"id", "planes", "shape"}]}
+    server -> client, text:    {"type": "hello", "start": id, "volumes": [{"id", "planes", "shape", "orientation"}],
+                                "max_side": 1024, "flip": true}
     client -> server, text:    {"seq": 7, "volume": "onion", "index": 60, "mode": "nearest"}
+                               optional "points", instead of "index": a plane placed by the client, as
+                               [a, b, c] or [a1, a2, b, c] with [x, y, z] in voxels (see planes.py)
                                optional "rtt": the client's previous request-to-image time in ms,
                                which may also be sent on its own as {"rtt": 12.3}
     server -> client, binary:  seq (uint32) + server time in ms (float32), little endian, then a JPEG
@@ -27,6 +30,7 @@ from src.viewer import sample_csv_name
 
 from .metrics import LoadMonitor
 from .network import join_url, qr_svg
+from .planes import MAX_SIDE, parse_points, volume_orientation
 from .scheduler import RenderScheduler, SliceRequest
 
 logger = logging.getLogger(__name__)
@@ -56,7 +60,8 @@ def preload(store):
                     raise ValueError("its CSV has no valid planes")
                 for mode in INTERPOLATION_MODES:  # compile kernels before the first client
                     hot.projector(mode).project(*hot.planes[0])
-                volumes.append(dict(id=volume_id, planes=len(hot.planes), shape=list(hot.shape)))
+                volumes.append(dict(id=volume_id, planes=len(hot.planes), shape=list(hot.shape),
+                                    orientation=volume_orientation(hot.header)))
         except Exception as err:
             logger.warning("Skipping volume %s: %s", volume_id, err)
     if not volumes:
@@ -68,8 +73,9 @@ def preload(store):
 def parse_request(text, planes_of):
     """Validate a client message; returns ``(request, rtt)`` or raises ValueError.
 
-    ``request`` is ``(seq, volume, index, mode)``, or None if the message only
-    reports a round trip; ``rtt`` is None if the message reports none.
+    ``request`` is ``(seq, volume, index, mode)``, where a plane ``(a1, a2, b, c)``
+    takes the place of ``index`` if the client sent ``points``.  It is None if the
+    message only reports a round trip; ``rtt`` is None if the message reports none.
     """
     try:
         message = json.loads(text)
@@ -87,10 +93,12 @@ def parse_request(text, planes_of):
         raise ValueError("seq must be an integer from 0 to 4294967295")
     if not isinstance(volume, str) or volume not in planes_of:
         raise ValueError("unknown volume")
-    if type(index) is not int or not 0 <= index < planes_of[volume]:
-        raise ValueError(f"index must be an integer from 0 to {planes_of[volume] - 1}")
     if mode not in INTERPOLATION_MODES:
         raise ValueError(f"mode must be one of {', '.join(INTERPOLATION_MODES)}")
+    if message.get("points") is not None:
+        return (seq, volume, parse_points(message["points"]), mode), rtt
+    if type(index) is not int or not 0 <= index < planes_of[volume]:
+        raise ValueError(f"index must be an integer from 0 to {planes_of[volume] - 1}")
     return (seq, volume, index, mode), rtt
 
 
@@ -210,7 +218,8 @@ def create_app(store, volumes, host="0.0.0.0", port=8000, flip=True, max_clients
             # Spread new clients over the volumes, so a room full of phones
             # exercises all of them without anyone touching the picker.
             await websocket.send_text(json.dumps(dict(
-                type="hello", start=volumes[client.id % len(volumes)]["id"], volumes=volumes)))
+                type="hello", start=volumes[client.id % len(volumes)]["id"], volumes=volumes,
+                max_side=MAX_SIDE, flip=flip)))
             sender = asyncio.create_task(client.send_forever())
             while True:
                 text = await websocket.receive_text()
@@ -223,9 +232,10 @@ def create_app(store, volumes, host="0.0.0.0", port=8000, flip=True, max_clients
                     monitor.record_round_trip(rtt)
                 if request is None:
                     continue
-                seq, volume, index, mode = request
+                seq, volume, cut, mode = request
+                index, plane = (cut, None) if isinstance(cut, int) else (None, cut)
                 client.volume, client.last_request = volume, time.perf_counter()
-                scheduler.submit(SliceRequest(client.id, seq, volume, index, mode, client.deliver))
+                scheduler.submit(SliceRequest(client.id, seq, volume, index, mode, client.deliver, plane=plane))
         except (WebSocketDisconnect, KeyError, RuntimeError):
             pass  # closed, sent a binary message, or dropped off the network
         finally:
