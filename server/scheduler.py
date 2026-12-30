@@ -10,7 +10,6 @@ the queue is never longer than the number of clients.
 """
 
 import logging
-import math
 import threading
 import time
 from collections import OrderedDict
@@ -18,6 +17,8 @@ from dataclasses import dataclass, field
 
 import cv2
 import numpy as np
+
+from .planes import image_size
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +38,10 @@ class SliceRequest:
     mode: str
     on_done: object  # called on the render thread with a SliceResult
     received: float = field(default_factory=time.perf_counter)
+    plane: tuple = None  # (a1, a2, b, c) placed by the client; otherwise plane ``index`` of the volume
+
+    def plane_in(self, hot):
+        return hot.planes[self.index] if self.plane is None else self.plane
 
 
 @dataclass
@@ -64,12 +69,6 @@ def encode_jpeg(frame, flip=True, quality=JPEG_QUALITY):
     if not ok:
         raise RuntimeError("JPEG encoding failed")
     return data.tobytes()
-
-
-def slice_pixels(plane):
-    """Output pixels of a plane (leg length x base length)."""
-    a1, _, b, c = plane
-    return max(1, round(math.dist(a1, b)) * round(math.dist(b, c)))
 
 
 class RenderScheduler:
@@ -156,10 +155,7 @@ class RenderScheduler:
                 with self._store.acquire(first.volume) as hot:
                     if lane == "gpu":
                         done += self._take_batch(first, hot)
-                    frames = hot.projector(first.mode).project_batch([hot.planes[r.index] for r in done])
-                    jpegs = [encode_jpeg(frame, self._flip) for frame in frames]
-                now = time.perf_counter()
-                results = [SliceResult(r, jpeg=j, server_ms=(now - r.received) * 1e3) for r, j in zip(done, jpegs)]
+                    results = self._render(done, hot)
             except Exception as err:  # a failed render must not kill the lane
                 logger.exception("Rendering %s failed", first.volume)
                 results = [SliceResult(r, error=f"render failed: {err}") for r in done]
@@ -179,17 +175,45 @@ class RenderScheduler:
                 except Exception:  # e.g. the event loop closed during shutdown
                     logger.debug("Could not deliver a slice", exc_info=True)
 
+    def _render(self, requests, hot):
+        """Render requests for one volume and mode in one pass."""
+        try:
+            planes = [request.plane_in(hot) for request in requests]
+            frames = hot.projector(requests[0].mode).project_batch(planes)
+            jpegs = [encode_jpeg(frame, self._flip) for frame in frames]
+        except Exception:
+            if len(requests) == 1:
+                raise
+            # One bad plane must not cost the others their slice.
+            logger.exception("A batch of %d slices failed; rendering them one by one", len(requests))
+            return [result for request in requests for result in self._render_alone(request, hot)]
+        now = time.perf_counter()
+        return [SliceResult(r, jpeg=j, server_ms=(now - r.received) * 1e3) for r, j in zip(requests, jpegs)]
+
+    def _render_alone(self, request, hot):
+        try:
+            return self._render([request], hot)
+        except Exception as err:
+            return [SliceResult(request, error=f"render failed: {err}")]
+
     def _take_batch(self, first, hot):
-        """Take the other GPU requests waiting for the same volume, up to the pixel limit."""
-        budget = self._max_batch_pixels - slice_pixels(hot.planes[first.index])
+        """Take the other GPU requests waiting for the same volume, up to the pixel limit.
+
+        The engine samples a batch as one grid: all rows, each as long as the
+        longest one.  Planes whose shapes fit badly together would waste most of
+        it, so the grid is what counts, and a plane that does not fit waits for
+        the next batch.
+        """
+        rows, longest = image_size(first.plane_in(hot))
         batch = []
         with self._cond:
             queue = self._pending["gpu"]
             for request in list(queue.values()):
                 if request.volume != first.volume:
                     continue
-                budget -= slice_pixels(hot.planes[request.index])
-                if budget < 0:
-                    break
+                height, width = image_size(request.plane_in(hot))
+                if (rows + height) * max(longest, width) > self._max_batch_pixels:
+                    continue
+                rows, longest = rows + height, max(longest, width)
                 batch.append(queue.pop(request.client_id))
         return batch

@@ -73,13 +73,15 @@ Companion documents: [Software Design Document (SDD)](SDD.md) · [README](README
 * **REQ-25 (Server Entry Point):** The system shall start the server with `python3 -m server`, with options for the listening address, port, data folder, memory budget, number of clients and flip. A busy port or a folder without usable volumes shall give a clear error and exit code 1.
 * **REQ-26 (Multiple Clients and Volumes):** The server shall serve many clients at the same time, each with its own volume, slice and interpolation mode. New clients shall be spread over the volumes.
 * **REQ-27 (Newest Request Wins):** At most one request per client shall wait. A newer request shall replace the waiting one and keep its place in the queue.
-* **REQ-28 (Input Checking):** Clients shall send only a volume id, slice index and mode, plus their last round trip. The server shall reject anything else with an error message and keep serving the other clients. Clients cannot upload files.
-* **REQ-29 (Phone Client):** The server shall provide a single web page for phones with a volume picker, a touch slider, a nearest/trilinear choice (nearest by default) and the current latency. It shall reconnect by itself and keep the user's place.
+* **REQ-28 (Input Checking):** Clients shall send only a volume id, a mode, and a slice index or the points of a plane, plus their last round trip. The server shall reject anything else with an error message and keep serving the other clients. Clients cannot upload files.
+* **REQ-29 (Phone Client):** The server shall provide a single web page for phones with a volume picker, an interactive 3D plane (REQ-35), a slider for the preset slices, a nearest/trilinear choice (nearest by default) and the current latency. It shall reconnect by itself and keep the volume, mode and plane.
 * **REQ-30 (Joining by QR Code):** The server shall show a QR code in the terminal, on the dashboard and full screen at `/join`. The code shall contain an address other devices can reach, never `127.0.0.1`. If there is none, the server shall say so.
 * **REQ-31 (Load Dashboard):** `/dashboard` shall show, updated every second: clients, slices per second for each render thread, p50 and p95 round trip measured by the clients, busy share of each render thread, volume memory against the budget, and the load per volume. Thread busy time shall not be labelled as GPU utilization.
 * **REQ-32 (Volume Memory):** Resident volumes shall stay within a configurable budget (default: 8 GB, or half of the main memory if that is less). When it is full, the least recently used volume that is not in use shall be evicted.
 * **REQ-33 (Load Generator):** The system shall simulate a chosen number of phones with a chosen slider speed, trilinear share and ramp, against a local or remote server, and report throughput, latency, dropped positions and slice size.
 * **REQ-34 (Capacity Report):** The system shall measure the largest number of clients that meets NFR-10 and write a report comparing it with the memory budget and with 1 and 10 Gbps links.
+* **REQ-35 (Interactive Plane):** The phone page shall show the volume's bounding box and the cutting plane in 3D. Users shall be able to turn the view, drag each point of the plane (3 or 4 points), move the plane along its normal, and reset it to an axial, coronal, sagittal or oblique plane. Every plane the page sends shall be a valid isosceles triangle or flat isosceles trapezoid.
+* **REQ-36 (Plane Checking):** The server shall check every plane it receives with the geometry rules of this document, and shall reject planes that are not flat and symmetric or whose image would be larger than 1024 × 1024 pixels.
 
 ### 3.7 Non-Functional Requirements
 * **NFR-01 (Minimum Performance):** Projection shall run at no less than 30 FPS on a 500 × 500 × 500 volume.
@@ -144,11 +146,12 @@ Measured results for NFR-01 to NFR-03 are in the [README](README.md#benchmark-re
 * **Precondition:** The phone is on the same network as the server.
 * **Main success flow:**
   1. Visitor scans the QR code and the page opens with a volume and its middle slice.
-  2. Visitor drags the slider; the image follows, always showing the newest position.
+  2. Visitor drags the points or the centre of the plane in the 3D view; the image follows, always showing the newest plane.
   3. Visitor switches volume or interpolation.
 * **Alternative flows:**
   * **1a. Server is full:** The page says so and keeps trying.
-  * **2a. Connection lost:** The page shows "reconnecting" and returns to the same volume and slice.
+  * **2a. Connection lost:** The page shows "reconnecting" and returns to the same volume and plane.
+  * **2b. Preset slices:** Visitor switches to the slider and scrubs through the planes of the CSV file.
 
 #### UC-06: Run and Watch a Load Test
 * **Actor:** Operator.
@@ -174,6 +177,8 @@ Measured results for NFR-01 to NFR-03 are in the [README](README.md#benchmark-re
 | REQ-29, REQ-30, NFR-12 | `server/static/`, `server/network.py` | `tests/test_server.py`; page behaviour checked by hand in a simulated phone browser |
 | REQ-31, NFR-13 | `server/metrics.py`, `server/static/dashboard.html` | `tests/test_server.py`; overhead measured by hand |
 | REQ-32 | `src/volume_store.py` | `tests/test_volume_store.py`, `tests/test_loadgen.py` |
+| REQ-35 | `server/static/index.html` | `tests/test_interactive_plane.py` (controls present); behaviour checked in a simulated phone browser |
+| REQ-36 | `server/planes.py` | `tests/test_interactive_plane.py` |
 | REQ-33 | `server/loadgen.py` | `tests/test_loadgen.py` |
 | REQ-34, NFR-10, NFR-11 | `server/capacity.py`, `server/capacity_report.py` | `tests/test_loadgen.py`; results in the [capacity report](docs/capacity/CAPACITY.md) |
 | NFR-09 | `src/projection_cpu.py`, `src/projection_gpu.py` | `tests/test_concurrency.py` |

@@ -7,32 +7,46 @@
 <title>Volume Slicer</title>
 <style>
   :root { --bg: #0d1014; --panel: #1a2027; --line: #333d48; --text: #eef2f5; --muted: #9caab7;
-          --accent: #ffb454; --good: #5fd39a; --bad: #ff8a7a; }
+          --accent: #e8833a; --on-accent: #1d0f04; --good: #5fd39a; --bad: #ff8a7a; }
   * { box-sizing: border-box; }
   html, body { height: 100%; margin: 0; overflow: hidden; overscroll-behavior: none; }
-  body { display: flex; flex-direction: column; background: var(--bg); color: var(--text);
+  body { position: fixed; inset: 0; height: 100dvh; background: var(--bg); color: var(--text);
          font: 16px/1.35 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
          padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
-         height: 100dvh; -webkit-tap-highlight-color: transparent; }
-  header { display: flex; align-items: center; gap: 12px; padding: 10px 16px; }
-  select { flex: 1; min-width: 0; text-overflow: ellipsis; height: 48px; padding: 0 12px; font: inherit; font-weight: 600; color: var(--text);
-           background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
-  #badge { flex: none; min-width: 84px; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums;
+         -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none;
+         touch-action: manipulation;
+         display: grid; grid-template: auto minmax(0, 5fr) minmax(0, 6fr) auto / minmax(0, 1fr);
+         grid-template-areas: "top" "image" "space" "bar"; }
+  body.slider { grid-template-rows: auto minmax(0, 1fr) auto auto; }
+
+  header { grid-area: top; display: flex; align-items: center; gap: 12px; padding: 8px 12px; }
+  select { flex: 1; min-width: 0; text-overflow: ellipsis; height: 44px; padding: 0 12px; font: inherit; font-weight: 600;
+           color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+  #badge { flex: none; min-width: 78px; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums;
            color: var(--muted); }
   #badge.live { color: var(--good); }
   #badge.down { color: var(--bad); }
-  main { flex: 1; min-height: 0; position: relative; background: #000; }
+
+  main { grid-area: image; position: relative; min-height: 0; background: #000; }
   /* Show real pixels: browser smoothing would hide nearest vs. trilinear. */
-  #slice { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; image-rendering: pixelated; }
+  #slice { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; image-rendering: pixelated;
+           pointer-events: none; }
   #slice:not([src]) { visibility: hidden; }
-  #note { position: absolute; left: 16px; right: 16px; bottom: 12px; margin: 0; text-align: center; color: var(--bad); }
-  footer { padding: 12px 16px 16px; }
+  #note { position: absolute; left: 16px; right: 16px; bottom: 8px; margin: 0; text-align: center; color: var(--bad); }
+
+  #space { grid-area: space; position: relative; min-height: 0; overflow: hidden; }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+  #readout { position: absolute; left: 8px; top: 8px; margin: 0; padding: 4px 7px; pointer-events: none; border-radius: 8px;
+             background: #0d1014b3; border: 1px solid var(--line);
+             font: 11px/1.45 ui-monospace, Menlo, Consolas, monospace; white-space: pre; }
+
+  #scrub { grid-area: space; padding: 10px 16px 0; }
   #position { display: block; text-align: center; font-variant-numeric: tabular-nums; }
   #position small { color: var(--muted); font-size: 14px; }
   .scrub { display: flex; align-items: center; gap: 6px; }
   .scrub button { flex: none; width: 48px; height: 48px; font-size: 26px; line-height: 1; color: var(--text);
-                  background: none; border: 0; border-radius: 10px; touch-action: manipulation; }
-  .scrub button:active { background: var(--panel); }
+                  background: none; border: 0; border-radius: 10px; }
+  .scrub button:active, .row button:active, .links button:active { background: var(--line); }
   input[type=range] { flex: 1; min-width: 0; height: 56px; margin: 0; background: none; touch-action: none;
                       -webkit-appearance: none; appearance: none; }
   input[type=range]::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: var(--line); }
@@ -40,18 +54,46 @@
   input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 34px; height: 34px; margin-top: -14px;
                                             border: 0; border-radius: 50%; background: var(--accent); }
   input[type=range]::-moz-range-thumb { width: 34px; height: 34px; border: 0; border-radius: 50%; background: var(--accent); }
-  fieldset { display: flex; margin: 8px 0 0; padding: 3px; border: 1px solid var(--line); border-radius: 12px; }
+
+  footer { grid-area: bar; display: flex; flex-wrap: wrap; gap: 8px; padding: 8px 12px 6px; }
+  fieldset { display: flex; min-width: 0; margin: 0; padding: 2px; border: 1px solid var(--line); border-radius: 11px; }
+  #shape { flex: 2 1 0; }
+  #mode { flex: 3 1 0; }
   fieldset label { flex: 1; position: relative; }
   fieldset input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; margin: 0; }
-  fieldset span { display: block; padding: 11px 0; text-align: center; border-radius: 9px; color: var(--muted); }
-  fieldset input:checked + span { background: var(--accent); color: #201400; font-weight: 600; }
-  :focus-visible, fieldset input:focus-visible + span { outline: 3px solid var(--text); outline-offset: 2px; }
+  fieldset span { display: block; padding: 8px 4px; text-align: center; border-radius: 9px; color: var(--muted); white-space: nowrap; }
+  fieldset input:checked + span { background: var(--accent); color: var(--on-accent); font-weight: 600; }
+  .row { flex: 1 0 100%; display: flex; gap: 6px; }
+  .row button { flex: 1 1 auto; height: 42px; padding: 0 6px; font: inherit; color: var(--text); background: var(--panel);
+                border: 1px solid var(--line); border-radius: 10px; }
+  .row button[aria-pressed=true] { border-color: var(--accent); }
+  .links { flex: 1 0 100%; display: flex; justify-content: space-between; }
+  .links button { height: 36px; padding: 0 8px; font: inherit; font-size: 14px; color: var(--muted); background: none;
+                  border: 0; border-radius: 8px; }
+  :focus-visible, fieldset input:focus-visible + span { outline: 2px solid var(--text); outline-offset: 1px; }
   .hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  [hidden], body.slider .plane-only, body:not(.slider) .slider-only { display: none !important; }
+
   @media (orientation: landscape) and (max-height: 520px) {
-    body { display: grid; grid-template: auto 1fr / 1fr minmax(300px, 40%); }
-    main { grid-area: 1 / 1 / 3 / 2; }
-    header { grid-area: 1 / 2; }
-    footer { grid-area: 2 / 2; align-self: end; }
+    body { grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr) minmax(0, 1fr);
+           grid-template-areas: "top top" "space image" "bar bar"; }
+    body.slider { grid-template-rows: auto minmax(0, 1fr) auto; }
+    #scrub { align-self: center; }
+    header { padding: 5px 12px; }
+    select { height: 38px; max-width: 300px; }
+    #badge { margin-left: auto; }
+    footer { flex-wrap: nowrap; align-items: center; gap: 8px; padding: 5px 12px; }
+    #shape { flex: 0 1 130px; }
+    #mode { flex: 0 1 190px; }
+    fieldset span { padding: 6px 4px; }
+    .row, .links { flex: 1 1 auto; }
+    .row button { height: 38px; font-size: 15px; }
+    .links { flex: 0 0 auto; }
+    body.slider .links { margin-left: auto; }
+  }
+  @media (orientation: landscape) and (max-height: 520px) and (max-width: 700px) {
+    footer, .row button { font-size: 13px; }
+    .links button { padding: 0 4px; font-size: 13px; }
   }
 </style>
 </head>
@@ -64,30 +106,162 @@
   <img id="slice" alt="Current slice">
   <p id="note" role="status"></p>
 </main>
-<footer>
+<section id="space" class="plane-only">
+  <canvas id="scene" role="img" aria-label="3D view of the volume with the cutting plane. Drag a point to move it, drag the centre to shift the plane, drag elsewhere to turn the view."></canvas>
+  <pre id="readout" hidden></pre>
+</section>
+<section id="scrub" class="slider-only">
   <label id="position" for="index">Slice</label>
   <div class="scrub">
     <button id="prev" aria-label="Previous slice">&minus;</button>
     <input id="index" type="range" min="0" max="0" value="0" step="1" disabled>
     <button id="next" aria-label="Next slice">+</button>
   </div>
-  <fieldset>
+</section>
+<footer>
+  <fieldset id="shape" class="plane-only">
+    <legend class="hidden">Points of the plane</legend>
+    <label><input type="radio" name="corners" value="3" autocomplete="off"><span>3 pts</span></label>
+    <label><input type="radio" name="corners" value="4" checked autocomplete="off"><span>4 pts</span></label>
+  </fieldset>
+  <fieldset id="mode">
     <legend class="hidden">Interpolation</legend>
     <label><input type="radio" name="mode" value="nearest" checked autocomplete="off"><span>Nearest</span></label>
     <label><input type="radio" name="mode" value="trilinear" autocomplete="off"><span>Trilinear</span></label>
   </fieldset>
+  <div class="row plane-only" id="presets" role="group" aria-label="Reset the plane">
+    <button data-preset="axial">Axial</button>
+    <button data-preset="coronal">Coronal</button>
+    <button data-preset="sagittal">Sagittal</button>
+    <button data-preset="oblique">Oblique</button>
+  </div>
+  <div class="links">
+    <button id="coordinates" class="plane-only" aria-expanded="false" aria-controls="readout">Coordinates</button>
+    <button id="view" class="last">Preset slices</button>
+  </div>
 </footer>
 <script>
 "use strict";
+/* ---- The cutting plane --------------------------------------------------------------
+   Kept as a centre, two unit vectors and three lengths instead of 3 or 4 points, so it
+   can only ever be an isosceles triangle or a flat isosceles trapezoid:
+
+        a1 --top-- a2        v: from the base to the top      height: along v
+         \  centre  /         u: from b to c                   top, base: half lengths
+          b --base-- c        a triangle has top = 0
+
+   Lengths are in voxels.  Every function returns a new plane.                          */
+const MIN_HALF = 2, MIN_HEIGHT = 4;
+const add = (p, q, k = 1) => [p[0] + k * q[0], p[1] + k * q[1], p[2] + k * q[2]];
+const scale = (p, k) => [p[0] * k, p[1] * k, p[2] * k];
+const dot = (p, q) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
+const cross = (p, q) => [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]];
+const unit = p => scale(p, 1 / Math.hypot(...p));
+const clamp = (x, low, high) => Math.min(high, Math.max(low, x));
+
+function corners(plane) {
+  const { centre, u, v, top, base, height } = plane;
+  const at = (x, y) => add(add(centre, u, x), v, y);
+  const lower = { b: at(-base, -height / 2), c: at(base, -height / 2) };
+  return top ? { a1: at(-top, height / 2), a2: at(top, height / 2), ...lower } : { a: at(0, height / 2), ...lower };
+}
+
+// Exact right angles again, and no side longer than the server accepts.
+function tidy(plane, maxSide) {
+  const limit = maxSide - 1, v = unit(plane.v), u = unit(add(plane.u, v, -dot(plane.u, v)));
+  const base = Math.min(plane.base, limit / 2), top = Math.min(plane.top, base);
+  const height = Math.min(plane.height, Math.sqrt(limit * limit - (base - top) ** 2));
+  return { centre: plane.centre, u, v, top, base, height };
+}
+
+// Moves one corner to `target`; the others follow so that the shape stays valid.  The
+// opposite edge keeps its distance from the centre, and the plane tilts around the centre.
+function moveCorner(plane, name, target, maxSide) {
+  const { centre, u, v, height } = plane, half = height / 2, d = add(target, centre, -1);
+  if (name === "a") {   // tip of the triangle: turn the whole plane towards it
+    const length = Math.hypot(...d);
+    if (length < 1e-6) return plane;
+    const to = scale(d, 1 / length), c = dot(v, to);
+    const turned = c < -0.9999 ? u : add(u, add(v, to), -dot(u, to) / (1 + c));   // the smallest rotation
+    return withEdges({ ...plane, u: turned, v: to }, Math.max(length, MIN_HEIGHT - half), half, true, maxSide);
+  }
+  const isTop = name[0] === "a", sx = name === "a1" || name === "b" ? -1 : 1, sy = isTop ? 1 : -1;
+  const n = cross(u, v), out = dot(d, n);
+  let x = Math.max(sx * dot(d, u), MIN_HALF), y = Math.max(sy * dot(d, v), MIN_HEIGHT - half);
+  const flat = Math.hypot(x, y), stretch = Math.hypot(flat, out) / flat;
+  // Tilt the in-plane direction of the corner towards the finger, and stretch to reach it.
+  const e = scale(add(scale(u, sx * x), v, sy * y), 1 / flat), f = cross(n, e);
+  const tilted = add(scale(e, 1 / stretch), n, out / flat / stretch);
+  const turn = w => add(scale(tilted, dot(w, e)), f, dot(w, f));
+  x *= stretch;
+  y = Math.max(y * stretch, MIN_HEIGHT - half);
+  const next = { ...plane, u: turn(u), v: turn(v) };
+  if (isTop) { next.top = x; next.base = Math.max(plane.base, x); }   // the top may not be longer than the base
+  else { next.base = x; next.top = Math.min(plane.top, x); }
+  return withEdges(next, isTop ? y : half, isTop ? half : y, isTop, maxSide);
+}
+
+// Height and centre from the distances of both edges to the old centre.
+function withEdges(plane, above, below, topMoved, maxSide) {
+  const next = tidy({ ...plane, height: above + below }, maxSide), cut = above + below - next.height;
+  if (topMoved) above -= cut; else below -= cut;
+  next.centre = add(plane.centre, next.v, (above - below) / 2);
+  return next;
+}
+
+// Range of k for which centre + k * direction stays inside the volume.
+function insideRange(centre, direction, shape) {
+  let low = -Infinity, high = Infinity;
+  for (let i = 0; i < 3; i++) if (Math.abs(direction[i]) > 1e-9) {
+    const p = -centre[i] / direction[i], q = (shape[i] - 1 - centre[i]) / direction[i];
+    low = Math.max(low, Math.min(p, q)); high = Math.min(high, Math.max(p, q));
+  }
+  return low <= high ? [low, high] : [0, 0];
+}
+
+// Patient directions (left, anterior, superior) as voxel vectors.
+function anatomy(volume) {
+  const opposite = { R: "L", P: "A", I: "S" }, axes = {};
+  (volume.orientation || ["L", "P", "S"]).forEach((letter, i) => {
+    const e = [0, 0, 0];
+    e[i] = letter in opposite ? -1 : 1;
+    axes[opposite[letter] || letter] = e;
+  });
+  return axes;
+}
+
+// Images are shown as doctors expect them: head up, and the patient's left on the right
+// (axial: front up; sagittal: front on the left).
+function presetPlane(volume, name, triangle, flip, maxSide) {
+  const { L, A, S } = anatomy(volume), shape = volume.shape, back = scale(A, -1);
+  const extent = w => w.reduce((sum, x, i) => sum + Math.abs(x) * (shape[i] - 1), 0);
+  let up = name === "axial" ? A : S, right = name === "sagittal" ? back : L;
+  if (name === "oblique") {
+    up = unit(add(S, A, 0.6));
+    right = unit(add(L, back, -0.5));   // faces the viewer at the start
+    right = unit(add(right, up, -dot(right, up)));
+  }
+  let base = extent(right) / 2, height = extent(up);
+  if (name === "oblique") {   // as large as fits into the box
+    const fit = Math.min(...shape.map((s, i) => (s - 1) / (2 * base * Math.abs(right[i]) + height * Math.abs(up[i]))));
+    base *= fit; height *= fit;
+  }
+  // The server mirrors its images like the video export, so the base runs from right to left.
+  return tidy({ centre: shape.map(s => (s - 1) / 2), v: up, u: flip ? scale(right, -1) : right,
+                base, top: triangle ? 0 : base, height }, maxSide);
+}
+
+/* ---- Page ----------------------------------------------------------------------- */
 const $ = id => document.getElementById(id);
 const REPLY_TIMEOUT = 2000, REPORT_DELAY = 300;
-let ws = null, volumes = [], seq = 0;
+let ws = null, volumes = [], seq = 0, maxSide = 1024, flip = true;
 let waiting = null;      // {seq, sent, timer}: at most one request is on its way
 let changed = false;     // the controls moved while waiting
 let latency = null, retry = 500;
 let report = null, reportTimer = 0;   // last measured round trip, for the server's load dashboard
 
 const mode = () => document.querySelector("input[name=mode]:checked").value;
+const sliding = () => document.body.classList.contains("slider");
 const prettify = id => id.replace(/_\d+$/, "").replace(/_/g, " ").replace(/^./, c => c.toUpperCase());
 
 function badge(text, state) { $("badge").textContent = text; $("badge").className = state || ""; }
@@ -107,15 +281,16 @@ function measured(ms) {
 }
 
 // One request at a time: the next one leaves when the image arrives and always
-// carries the latest slider position, so the picture follows the finger.
+// carries the latest plane or slider position, so the picture follows the finger.
 function request() {
   showPosition();
-  if (!ws || ws.readyState !== WebSocket.OPEN || !volumes.length) return;
+  if (!ws || ws.readyState !== WebSocket.OPEN || !volumes.length || !(sliding() || plane)) return;
   if (waiting) { changed = true; return; }
   changed = false;
   seq += 1;
   waiting = { seq, sent: performance.now(), timer: setTimeout(() => { measured(REPLY_TIMEOUT); settle(); }, REPLY_TIMEOUT) };
-  ws.send(JSON.stringify({ seq, volume: $("volume").value, index: +$("index").value, mode: mode(),
+  ws.send(JSON.stringify({ seq, volume: $("volume").value, mode: mode(),
+                           ...(sliding() ? { index: +$("index").value } : { points: points() }),
                            ...(report !== null && { rtt: report }) }));
   report = null;
 }
@@ -141,17 +316,23 @@ function onFrame(buffer) {
   }
 }
 
+let planeSpace = null;   // shape and orientation of the volume the plane was made for
 function pickVolume(index) {
   const volume = volumes.find(v => v.id === $("volume").value);
   $("index").max = volume.planes - 1;
   $("index").value = index ?? Math.floor(volume.planes / 2);
   latency = null;
-  request();
+  // Volumes of the same size and orientation can be compared in the same plane.
+  const space = JSON.stringify([volume.shape, volume.orientation]);
+  if (space !== planeSpace) { planeSpace = space; resetPlane(preset); }
+  else { redraw(); request(); }
 }
 
 function onHello(message) {
   const previous = $("volume").value, index = +$("index").value;
   volumes = message.volumes;
+  maxSide = message.max_side ?? maxSide;
+  flip = message.flip ?? flip;
   $("volume").replaceChildren(...volumes.map(v => new Option(`${prettify(v.id)} (${v.shape.join("×")})`, v.id)));
   const keep = volumes.some(v => v.id === previous);   // a reconnect keeps the user's place
   $("volume").value = keep ? previous : message.start;
@@ -178,6 +359,199 @@ function connect() {
     retry = Math.min(retry * 1.7, 4000);
   };
 }
+
+/* ---- 3D view ---------------------------------------------------------------------- */
+const canvas = $("scene"), ink = canvas.getContext("2d");
+const ORANGE = "#e8833a", GREY = "#9c9c9c", HANDLE = 14, REACH = 30, DISTANCE = 4.2;
+let plane = null, preset = "axial";
+let yaw = -0.55, pitch = 0.42;
+let camera = null;        // set by draw(), used to turn screen positions into voxels
+let drag = null;          // {id, handle, start: plane at the start, ...}
+let drawing = false;
+
+const current = () => volumes.find(v => v.id === $("volume").value);
+const triangle = () => document.querySelector("input[name=corners]:checked").value === "3";
+
+function resetPlane(name) {
+  preset = name;
+  plane = presetPlane(current(), name, triangle(), flip, maxSide);
+  planeChanged(name);
+}
+function planeChanged(name) {
+  for (const button of $("presets").children) button.setAttribute("aria-pressed", button.dataset.preset === name);
+  redraw();
+  request();
+}
+// Rounded only to keep the message short.  With a short base and long legs, small errors
+// in b and c tilt the plane noticeably, hence 8 decimals.
+const points = () => Object.values(corners(plane)).map(p => p.map(x => Math.round(x * 1e8) / 1e8));
+
+function redraw() {
+  if (drawing) return;
+  drawing = true;
+  requestAnimationFrame(() => { drawing = false; draw(); });
+}
+
+function look(volume, w, h) {
+  const { L, A, S } = anatomy(volume), back = scale(A, -1);
+  const across = add(scale(L, Math.cos(yaw)), back, Math.sin(yaw));
+  const away = add(scale(L, -Math.sin(yaw)), back, Math.cos(yaw));
+  // The box fits at every angle: 1.03 is how much the perspective enlarges its near side.
+  const size = Math.hypot(...volume.shape.map(s => s - 1)), room = Math.min(w, h);
+  const aside = Math.min($("readout").offsetWidth, w - room) / 2;   // makes way for the coordinates
+  return { middle: volume.shape.map(s => (s - 1) / 2), right: across,
+           up: add(scale(S, Math.cos(pitch)), away, Math.sin(pitch)),
+           into: add(scale(away, Math.cos(pitch)), S, -Math.sin(pitch)),
+           distance: size / 2 * DISTANCE, zoom: (room - 8) / size / 1.03, x: w / 2 + aside, y: h / 2 };
+}
+function project(p) {
+  const d = add(p, camera.middle, -1), depth = dot(d, camera.into);
+  const k = camera.zoom * camera.distance / (camera.distance + depth);
+  return { x: camera.x + k * dot(d, camera.right), y: camera.y - k * dot(d, camera.up), depth };
+}
+// The voxel position under a screen position, at a given depth.
+function unproject(x, y, depth) {
+  const k = camera.zoom * camera.distance / (camera.distance + depth);
+  return add(add(add(camera.middle, camera.right, (x - camera.x) / k), camera.up, (camera.y - y) / k), camera.into, depth);
+}
+
+function line(p, q, color, width, dash = []) {
+  ink.strokeStyle = color; ink.lineWidth = width; ink.setLineDash(dash);
+  ink.beginPath(); ink.moveTo(p.x, p.y); ink.lineTo(q.x, q.y); ink.stroke(); ink.setLineDash([]);
+}
+
+function draw() {
+  const volume = current(), w = canvas.clientWidth, h = canvas.clientHeight, dpr = window.devicePixelRatio || 1;
+  if (!volume || !plane || !w || !h) return;
+  if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+    canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
+  }
+  ink.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ink.clearRect(0, 0, w, h);
+  camera = look(volume, w, h);
+
+  // Box: the three edges at the farthest corner lie behind the plane, the others in front.
+  const box = [0, 1, 2, 3, 4, 5, 6, 7].map(i => project([0, 1, 2].map(k => (i >> k & 1) * (volume.shape[k] - 1))));
+  const far = box.reduce((best, p, i) => p.depth > box[best].depth ? i : best, 0);
+  const edges = [];
+  for (let i = 0; i < 8; i++) for (let k = 0; k < 3; k++) if (!(i >> k & 1)) edges.push([i, i | 1 << k]);
+  const behind = ([i, j]) => i === far || j === far;
+  for (const [i, j] of edges.filter(behind)) line(box[i], box[j], "#4a5159", 1.5, [4, 4]);
+
+  const shown = Object.entries(corners(plane)).map(([name, p]) => ({ name, ...project(p) }));
+  const outline = shown.length === 3 ? shown : [shown[0], shown[2], shown[3], shown[1]];   // a1, b, c, a2
+  ink.beginPath();
+  outline.forEach((p, i) => i ? ink.lineTo(p.x, p.y) : ink.moveTo(p.x, p.y));
+  ink.closePath();
+  ink.globalAlpha = 0.45; ink.fillStyle = ORANGE; ink.fill(); ink.globalAlpha = 1;
+  ink.strokeStyle = ORANGE; ink.lineWidth = 3; ink.lineJoin = "round"; ink.stroke();
+  for (const [i, j] of edges.filter(e => !behind(e))) line(box[i], box[j], GREY, 1.5);
+
+  // Axis names at the ends of the three edges that leave voxel (0, 0, 0).
+  ink.font = "12px system-ui, sans-serif"; ink.textAlign = "center"; ink.textBaseline = "middle"; ink.fillStyle = "#9caab7";
+  ["x", "y", "z"].forEach((name, k) => {
+    const p = box[0], q = box[1 << k], length = Math.hypot(q.x - p.x, q.y - p.y) || 1;
+    ink.fillText(name, (p.x + q.x) / 2 + (q.y - p.y) / length * 11, (p.y + q.y) / 2 - (q.x - p.x) / length * 11);
+  });
+
+  // Centre handle, with an arrow along the normal showing where it can go.
+  const centre = project(plane.centre), n = cross(plane.u, plane.v), reach = Math.max(...volume.shape) * 0.16;
+  for (const side of [-1, 1]) {
+    const tip = project(add(plane.centre, n, side * reach)), dx = tip.x - centre.x, dy = tip.y - centre.y;
+    const length = Math.hypot(dx, dy);
+    if (length < 10) continue;
+    line(centre, tip, "#fff", 2);
+    ink.fillStyle = "#fff"; ink.beginPath(); ink.moveTo(tip.x + dx / length * 6, tip.y + dy / length * 6);
+    ink.lineTo(tip.x - dy / length * 5, tip.y + dx / length * 5); ink.lineTo(tip.x + dy / length * 5, tip.y - dx / length * 5); ink.fill();
+  }
+  const dots = [{ name: "centre", ...centre }, ...shown].sort((p, q) => q.depth - p.depth);
+  for (const p of dots) {
+    const held = drag && drag.handle === p.name, r = p.name === "centre" ? 9 : HANDLE;
+    ink.beginPath(); ink.arc(p.x, p.y, held ? r + 4 : r, 0, 2 * Math.PI);
+    ink.fillStyle = p.name === "centre" ? "#fff" : ORANGE; ink.fill();
+    ink.lineWidth = 2; ink.strokeStyle = held ? "#fff" : "#0d1014"; ink.stroke();
+    if (p.name === "centre") continue;
+    ink.fillStyle = "#1d0f04"; ink.font = "bold 13px system-ui, sans-serif"; ink.fillText(p.name, p.x, p.y + 0.5);
+  }
+  camera.dots = dots;
+
+  if (!$("readout").hidden)
+    $("readout").textContent = Object.entries(corners(plane))
+      .map(([name, p]) => name.padEnd(3) + p.map(x => x.toFixed(1).padStart(6)).join(" ")).join("\n");
+}
+
+canvas.onpointerdown = event => {
+  if (drag || !camera || !camera.dots || event.button) return;
+  const x = event.offsetX, y = event.offsetY;
+  // The closest point within reach.  Of two in the same place, the one in front.
+  const near = camera.dots.map(p => ({ ...p, gap: Math.hypot(p.x - x, p.y - y) })).filter(p => p.gap < REACH)
+    .sort((p, q) => p.gap - q.gap || p.depth - q.depth)[0];
+  canvas.setPointerCapture(event.pointerId);
+  drag = { id: event.pointerId, x, y, yaw, pitch, handle: near && near.name, start: plane };
+  if (near) {
+    drag.depth = near.depth;
+    drag.offset = [near.x - x, near.y - y];   // the point must not jump under the finger
+  }
+  if (drag.handle === "centre") {
+    const n = cross(plane.u, plane.v), step = Math.max(...current().shape) * 0.05;
+    const p = project(add(plane.centre, n, -step)), q = project(add(plane.centre, n, step));
+    const along = [(q.x - p.x) / 2 / step, (q.y - p.y) / 2 / step], speed = Math.hypot(...along);   // pixels per voxel
+    // Seen almost head-on, the normal has no direction on the screen: up means away from the viewer.
+    drag.normal = n;
+    drag.along = speed > 0.3 * camera.zoom ? scale([...along, 0], 1 / speed ** 2)
+                                           : [0, -(dot(n, camera.into) < 0 ? -1 : 1) / camera.zoom, 0];
+    drag.range = insideRange(plane.centre, n, current().shape);
+  }
+  redraw();
+};
+canvas.onpointermove = event => {
+  if (!drag || event.pointerId !== drag.id) return;
+  const x = event.offsetX, y = event.offsetY;
+  if (!drag.handle) {
+    yaw = drag.yaw - (x - drag.x) * 0.01;
+    pitch = clamp(drag.pitch + (y - drag.y) * 0.01, -1.5, 1.5);
+    return redraw();
+  }
+  if (drag.handle === "centre") {
+    const k = clamp((x - drag.x) * drag.along[0] + (y - drag.y) * drag.along[1], ...drag.range);
+    plane = { ...drag.start, centre: add(drag.start.centre, drag.normal, k) };
+  } else {
+    // Always from the plane at the start of the drag, so going back undoes everything.
+    const shape = current().shape, margin = 0.15 * Math.max(...shape);
+    const target = unproject(x + drag.offset[0], y + drag.offset[1], drag.depth)
+      .map((p, i) => clamp(p, -margin, shape[i] - 1 + margin));
+    plane = moveCorner(drag.start, drag.handle, target, maxSide);
+  }
+  planeChanged(null);
+};
+canvas.onpointerup = canvas.onpointercancel = event => {
+  if (drag && event.pointerId === drag.id) { drag = null; redraw(); }
+};
+canvas.oncontextmenu = event => event.preventDefault();
+// Older iPhones still scroll or zoom the page unless the touch itself is cancelled.
+canvas.addEventListener("touchstart", event => event.preventDefault(), { passive: false });
+document.addEventListener("gesturestart", event => event.preventDefault());
+new ResizeObserver(redraw).observe(canvas);
+
+for (const button of $("presets").children) button.onclick = () => { if (current()) resetPlane(button.dataset.preset); };
+for (const input of document.querySelectorAll("input[name=corners]")) input.onchange = () => {
+  if (!plane) return;
+  plane = tidy({ ...plane, top: triangle() ? 0 : plane.base / 2 }, maxSide);
+  planeChanged(null);
+};
+$("coordinates").onclick = () => {
+  const open = $("readout").hidden;
+  $("readout").hidden = !open;
+  $("coordinates").setAttribute("aria-expanded", open);
+  redraw();
+};
+$("view").onclick = () => {
+  document.body.classList.toggle("slider");
+  $("view").textContent = sliding() ? "3D plane" : "Preset slices";
+  latency = null;
+  redraw();
+  request();
+};
 
 $("volume").onchange = () => pickVolume();
 $("index").oninput = request;

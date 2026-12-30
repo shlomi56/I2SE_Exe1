@@ -222,7 +222,7 @@ The CLI opens the writer with the size of the first valid plane and writes each 
 
 ## 9. Testing Strategy
 
-The suite has 375 tests (`python3 -m pytest -v`).
+The suite has 439 tests (`python3 -m pytest -v`).
 
 | Area | File | Approach |
 | :--- | :--- | :--- |
@@ -236,6 +236,7 @@ The suite has 375 tests (`python3 -m pytest -v`).
 | Concurrency | `test_concurrency.py` | Many threads render at once and every image is compared with the single-threaded result |
 | Volume memory | `test_volume_store.py` | Budget, eviction order, pinning, one shared load for concurrent callers |
 | Server and dashboard | `test_server.py` | Scheduler with a blocked render thread; a real server on a free port with 24 WebSocket clients, each checking that it gets the slice it asked for |
+| Planes placed by clients | `test_interactive_plane.py` | Valid, invalid, malformed and oversized points; mixed shapes in one batch; 24 WebSocket clients with their own planes, each image compared with a single render of that plane |
 | Load generator and capacity | `test_loadgen.py` | Simulated phones against slow, silent and disconnecting servers; counts compared with a real server; report arithmetic |
 
 The server tests are skipped if the packages in `requirements-server.txt` are missing.
@@ -310,6 +311,7 @@ flowchart LR
 | `server/__main__.py` | Command line: bind the port, load and warm up all volumes, print the QR code, run uvicorn |
 | `server/app.py` | Pages, message checking, one `ClientConnection` per WebSocket |
 | `server/scheduler.py` | `RenderScheduler`: the two render threads and their queues |
+| `server/planes.py` | Checks planes placed by clients; reads the patient orientation from the NRRD header |
 | `server/network.py` | Address detection, QR code, open-file limit |
 | `server/metrics.py` | `LoadMonitor`: the figures behind the dashboard |
 | `server/static/` | Phone page, QR page and dashboard: plain HTML with no external files, so they work offline |
@@ -318,16 +320,34 @@ flowchart LR
 
 The client sends `{"seq": 7, "volume": "onion", "index": 60, "mode": "nearest"}`, optionally with `"rtt"`, its last measured round trip. The reply is binary: `seq` (uint32), server time in ms (float32), then the JPEG (quality 80). Requests are at most 1 KB, and every field is checked against the loaded volumes.
 
+**Planes placed by the client (Phase 11).** Instead of `index`, a request may carry `points`: `[a, b, c]` or `[a1, a2, b, c]`, each point `[x, y, z]` in voxels. If both are present, `points` counts. `parse_points()` rejects the plane with an error message unless:
+
+* there are 3 or 4 points of 3 finite numbers, each within ±10,000;
+* it passes `plane_geometry_error()`, the rule used for CSV files, with a tolerance of 0.001 voxels;
+* both image sides are from 1 to 1,024 pixels. The diagonal of a 500³ volume is 866, so useful planes fit, and a request can never ask for more than about one million pixels;
+* a 4-point plane is flat and symmetric, and its legs do not cross. Edge lengths alone cannot show this. These extra checks apply only to clients; the CSV rules are unchanged.
+
+When a client connects, the server's first message contains the size limit, whether images are mirrored, and the shape and patient orientation of each volume. The phone page needs these for its presets. For example, the voxel axes of the MRHead sample run to the back, down and to the right, so a plane of constant z is sagittal, not axial.
+
 ### 12.3 Scheduling
 
 * **A render thread per engine.** Numba is the fastest engine for nearest, and only the PyTorch engine offers trilinear (section 5.3). Because each engine has its own lock, two threads keep both busy, and slow trilinear slices do not hold up nearest ones.
 * **Newest request wins.** Each client has one waiting slot. While a finger moves over the slider, a new position replaces the waiting one but keeps its place in the queue. The queue is therefore never longer than the number of clients, and no client starves.
-* **Batches on the GPU.** The GPU thread takes all waiting requests for the same volume, up to 1.2 million output pixels: about 18 slices of 255 × 255, or 4 of the 500³ volume. The limit keeps one batch at roughly 20 ms, so clients on other volumes do not wait long.
+* **Batches on the GPU.** The GPU thread takes all waiting requests for the same volume, up to 1.2 million output pixels: about 18 slices of 255 × 255, or 4 of the 500³ volume. The limit keeps one batch at roughly 20 ms, so clients on other volumes do not wait long. The engine samples a batch as one grid that is as wide as its widest plane, so the limit applies to that grid. A plane whose shape would make the grid too large waits for the next batch. If a batch fails, its slices are rendered one by one, so one bad plane cannot cost other clients their image.
 * **Sending.** Each connection also keeps only its newest unsent image. A phone on a slow connection skips images instead of falling behind.
 
 ### 12.4 Joining
 
 `lan_addresses()` lists the computer's addresses, leaves out loopback, unconfigured (169.254.x.x), VPN and container addresses, and prefers the one used by the default route. It is evaluated again for each page view, so the QR code follows a change of network. macOS terminals allow only 256 open files per process, which about 250 connections would use up, so the server raises this limit when it starts.
+
+### 12.5 Phone Page (Phase 11)
+
+The page draws the volume's bounding box and the cutting plane on an HTML canvas, without any library. All geometry runs on the phone; the server only sees the resulting points.
+
+* **The plane is always valid.** The page does not store points. It stores a centre, two perpendicular directions, the height and the two half widths, and calculates the points from them. No drag can therefore produce anything but an isosceles triangle or a flat isosceles trapezoid.
+* **Dragging a point** tilts and stretches the plane around its centre so that the point stays under the finger; its mirror point follows. Movement stops at the smallest plane size and at a margin of 15% around the box. The white centre handle moves the plane along its normal. Dragging anywhere else turns the view and sends nothing.
+* **Requests** work as with the slider: one at a time, always with the newest plane. After a reconnect the page keeps the volume, mode and plane.
+* **The preset slider** is still available with the "Preset slices" button and sends `index` as before.
 
 ## 13. Load Dashboard (Phase 8)
 

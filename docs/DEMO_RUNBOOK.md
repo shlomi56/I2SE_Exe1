@@ -29,7 +29,7 @@ Commands, rehearsal checklist and backup video for the live demo. Run everything
 - [ ] Start the server. If macOS asks about incoming connections, choose **Allow**.
 - [ ] The address under the QR code belongs to the demo network. If not, restart with `--host <address>`.
 - [ ] Scan the code with an iPhone and an Android phone. Turn off mobile data if a phone does not open the page.
-- [ ] On each phone: drag the slider, change the volume, switch to Trilinear, lock and unlock the screen. The page must reconnect by itself.
+- [ ] On each phone: drag a point and the centre of the plane, turn the box, try 3 and 4 points and a preset, change the volume, switch to Trilinear, turn the phone sideways, lock and unlock the screen. The page must reconnect by itself with the same plane.
 - [ ] Scan the dashboard's QR code from the last row of the room. If that fails, show `/join` while people connect.
 - [ ] Run the load ramp with the phones connected. Expect about 1,300 slices per second from the simulated phones, 0% dropped, and a p95 round trip on the laptop of about 15–25 ms.
 - [ ] Stop the load with Ctrl+C. The simulated clients disappear from the dashboard and the real phones stay.
@@ -41,7 +41,7 @@ Commands, rehearsal checklist and backup video for the live demo. Run everything
 | ---: | :--- | :--- |
 | 0–2 | Slides 1 and 2, then the benchmark | CPU for nearest, GPU for trilinear |
 | 2–3 | Slide 3, then start the server | Two render threads, newest request wins |
-| 3–6 | Dashboard. The class scans and picks different volumes | Clients and the load per volume change live |
+| 3–6 | Dashboard. The class scans, picks different volumes and drags the plane | Clients and the load per volume change live |
 | 6–8 | Load ramp to 130 clients | Latency stays low while the threads get busier |
 | 8–10 | Slides 4 to 6 | 190 clients, how to grow, why the computation stays on the server |
 

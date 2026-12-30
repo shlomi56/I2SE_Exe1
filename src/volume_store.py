@@ -71,7 +71,7 @@ class HotVolume:
 
     def __init__(self, volume_id, nrrd_path, csv_path, device_name):
         self.id = volume_id
-        self.volume, _, _ = load_nrrd_volume(nrrd_path)
+        self.volume, _, self.header = load_nrrd_volume(nrrd_path)
         self.report = load_valid_planes(csv_path)
         self.planes = self.report.planes
         self.shape = self.volume.shape
