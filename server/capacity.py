@@ -92,12 +92,12 @@ def clients_per_link(bits_per_second, payload, fps):
 
 
 # ----------------------------------------------------------------------------- memory
-def _fill_store(pipe, nrrd_path, csv_path, budget):
+def _fill_store(pipe, nrrd_path, csv_path, budget, planes):
     """Child process: load copies of one volume until the store has to evict."""
     from src.volume_store import VolumeStore
 
     store = VolumeStore(budget)
-    store.register("first", nrrd_path, csv_path)
+    store.register("first", nrrd_path, csv_path, planes)
     with store.acquire("first") as hot:  # includes the one-time cost of starting the engines
         for mode in ("nearest", "trilinear"):
             hot.projector(mode).project(*hot.planes[0])
@@ -114,18 +114,19 @@ def _fill_store(pipe, nrrd_path, csv_path, budget):
     copies = 0
     while store.stats()["evictions"] == 0:
         copies += 1
-        store.register(f"copy{copies}", nrrd_path, csv_path)
+        store.register(f"copy{copies}", nrrd_path, csv_path, planes)
         store.preload([f"copy{copies}"])
     stats = store.stats()
     pipe.send(dict(resident=len(stats["volumes"]), accounted_bytes=stats["used_bytes"], measured_bytes=used(),
                    bytes_per_volume=store.size_of("first"), budget_bytes=budget))
 
 
-def check_memory(nrrd_path, csv_path, budget):
+def check_memory(nrrd_path, csv_path=None, budget=1e9, planes=None):
     """Fill a small budget for real, to check the size the store calculates."""
     context = multiprocessing.get_context("spawn")
     here, there = context.Pipe()
-    process = context.Process(target=_fill_store, args=(there, str(nrrd_path), str(csv_path), int(budget)))
+    process = context.Process(target=_fill_store, args=(
+        there, str(nrrd_path), csv_path and str(csv_path), int(budget), planes))
     process.start()
     there.close()
     try:
@@ -249,8 +250,8 @@ def repeat_holds(server, workload, fps, limit, seconds, mode="preset", repeats=3
 def mean_pixels(data_dir, volumes, fps):
     """Mean output pixels per slice, with the clients spread evenly over the volumes."""
     from src.pipeline import load_valid_planes
-    from src.viewer import sample_csv_name
 
+    from .app import preset_source
     from .planes import image_size, parse_points
 
     def area(plane):
@@ -259,7 +260,8 @@ def mean_pixels(data_dir, volumes, fps):
 
     preset, arbitrary = [], []
     for volume in volumes:
-        planes = load_valid_planes(Path(data_dir) / sample_csv_name(volume["id"])).planes
+        source = preset_source(Path(data_dir) / f"{volume['id']}.nrrd")
+        planes = source["planes"] if "planes" in source else load_valid_planes(source["csv_path"]).planes
         preset.append(sum(map(area, planes)) / len(planes))
         fingers = [Finger(volume, fps, MAX_SIDE, True, seed) for seed in range(40)]
         areas = []
@@ -301,7 +303,7 @@ def _cpu_name():
 
 
 def run_all(data_dir, step_seconds, confirm_seconds):
-    from src.viewer import sample_csv_name
+    from .app import preset_source
 
     with ServerProcess(data_dir) as server:
         time.sleep(1)
@@ -317,7 +319,7 @@ def run_all(data_dir, step_seconds, confirm_seconds):
     for volume in (smallest, largest):
         path = Path(data_dir) / f"{volume['id']}.nrrd"
         checks.append(dict(volume=volume["id"], shape=volume["shape"],
-                           **check_memory(path, path.with_name(sample_csv_name(volume["id"])), 1e9)))
+                           **check_memory(path, budget=1e9, **preset_source(path))))
     return dict(
         date=time.strftime("%Y-%m-%d"),
         machine=dict(cpu=_cpu_name(), cores=psutil.cpu_count(), ram_bytes=psutil.virtual_memory().total,

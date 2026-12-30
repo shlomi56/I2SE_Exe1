@@ -228,7 +228,7 @@ The CLI opens the writer with the size of the first valid plane and writes each 
 
 ## 9. Testing Strategy
 
-The suite has 460 tests (`python3 -m pytest -v`).
+The suite has 463 tests (`python3 -m pytest -v`).
 
 | Area | File | Tests | Approach |
 | :--- | :--- | ---: | :--- |
@@ -242,7 +242,7 @@ The suite has 460 tests (`python3 -m pytest -v`).
 | UI flows | `test_app.py` | 7 | Headless Streamlit runs: controls, dataset switching, export, benchmark, skipped-row banner |
 | Concurrency | `test_concurrency.py` | 6 | Many threads render at once and every image is compared with the single-threaded result |
 | Volume memory | `test_volume_store.py` | 14 | Budget, eviction order, pinning, one shared load for concurrent callers |
-| Server and dashboard | `test_server.py` | 52 | Scheduler with a blocked render thread; a real server on a free port with 24 WebSocket clients, each checking that it gets the slice it asked for |
+| Server and dashboard | `test_server.py` | 55 | Scheduler with a blocked render thread; a real server on a free port with 24 WebSocket clients, each checking that it gets the slice it asked for |
 | Planes placed by clients | `test_interactive_plane.py` | 64 | Valid, invalid, malformed and oversized points; mixed shapes in one batch; 24 WebSocket clients with their own planes, each image compared with a single render of that plane |
 | Load generator and capacity | `test_loadgen.py` | 42 | Simulated phones against slow, silent and disconnecting servers; counts compared with a real server; simulated drags; limit search, repeats and report arithmetic |
 
@@ -290,6 +290,7 @@ The output is unchanged and the speed is the same or slightly better. Devices th
 `VolumeStore` keeps loaded volumes ready ("hot") within a memory budget:
 
 * **Catalogue.** `register()` reads only the NRRD header, so the size in memory is known before loading.
+* **Planes.** A volume is registered with a planes CSV or with a list of planes. For a volume without a CSV, the server generates an axial sweep (`axial_planes()` in `server/planes.py`): one plane per voxel layer along the body axis given by the file header, in the position of the phone page's "Axial" preset. A CSV that exists but has no valid plane is still an error, and the volume is skipped.
 * **Budget.** Each volume counts with its copy in main memory and its copy for the GPU. The default is 8 GB, or half of the main memory if that is less.
 * **Use.** `with store.acquire(id) as volume:` pins the volume, so it cannot be evicted while it is being sliced. Callers that need the same missing volume wait for one shared load. Loading happens outside the lock, so other volumes stay available.
 * **Eviction.** When a new volume does not fit, the least recently used volumes that are not pinned are evicted. If pinned volumes fill the budget, the caller waits, and gets `VolumeBudgetError` after a timeout.

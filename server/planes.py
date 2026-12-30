@@ -1,4 +1,4 @@
-"""Planes that clients place themselves: checking them, and orienting the volume."""
+"""Planes that clients place themselves, preset planes for volumes without a CSV, and orientation."""
 
 import itertools
 import math
@@ -6,6 +6,8 @@ import math
 import numpy as np
 
 from src.geometry import plane_geometry_error
+
+from .drags import corners, preset_plane
 
 EPS = 0.001             # voxels, as in src/geometry.py
 MAX_SIDE = 1024         # largest output width and height; the diagonal of a 500^3 volume is 866
@@ -94,3 +96,26 @@ def volume_orientation(header):
     # Oblique scans: give each voxel axis the patient axis it is closest to, using each one once.
     best = max(itertools.permutations(range(3)), key=lambda p: sum(abs(directions[i, p[i]]) for i in range(3)))
     return [letters[axis][int(directions[i, axis] < 0)] for i, axis in enumerate(best)]
+
+
+def axial_planes(header, flip=True):
+    """An axial sweep for a volume without a planes CSV: one plane per voxel layer, in file order.
+
+    Each plane is the "Axial" preset of the phone page, moved along the body
+    axis.  Raises ValueError if the volume is not 3D or too thin to slice.
+    """
+    shape = [int(s) for s in header["sizes"]]
+    if len(shape) != 3:
+        raise ValueError(f"not a 3D volume (sizes {shape})")
+    orientation = volume_orientation(header)
+    axis = next(i for i, letter in enumerate(orientation) if letter in "SI")
+    if min(size for i, size in enumerate(shape) if i != axis) < 2:
+        raise ValueError(f"too thin for axial slices (sizes {shape})")
+    preset = preset_plane(dict(shape=shape, orientation=orientation), "axial", False, flip, MAX_SIDE)
+    planes = []
+    for layer in range(shape[axis]):
+        centre = list(preset["centre"])
+        centre[axis] = float(layer)
+        points = corners(dict(preset, centre=centre))
+        planes.append(parse_points([list(points[name]) for name in ("a1", "a2", "b", "c")]))
+    return planes

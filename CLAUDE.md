@@ -55,7 +55,7 @@ I2SE_Ex1/
 ├── server/                     # Multi-client server: python3 -m server [--host H] [--port P]
 │   ├── __main__.py             # CLI: preload data/, print the QR code, run uvicorn
 │   ├── app.py                  # FastAPI app: phone page, /join (QR), /dashboard, /healthz, /ws
-│   ├── planes.py               # parse_points(): checks planes placed by clients; volume_orientation()
+│   ├── planes.py               # parse_points(): checks planes placed by clients; axial_planes(): presets for volumes without a CSV; volume_orientation()
 │   ├── metrics.py              # LoadMonitor: one load sample per second, shared by all dashboards
 │   ├── scheduler.py            # RenderScheduler: CPU nearest + GPU trilinear threads, newest request wins
 │   ├── drags.py                # simulated drags of the 3D plane (port of the page's geometry; keep both in step)

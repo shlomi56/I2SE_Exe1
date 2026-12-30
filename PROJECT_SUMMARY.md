@@ -129,6 +129,7 @@ Phase 3.5 turned a simple feature upgrade into a genuine systems-engineering res
 * Compared every document with the code, shortened the README and moved its older details into this file, the [SDD](SDD.md) and [docs/DATASETS.md](docs/DATASETS.md).
 * Rewrote `data/edge_cases.csv`, which came with another point order and referred to files that are not in this repository.
 * `server.capacity` now repeats the dragged-plane check by itself. The repeats behind the "150 in every repeat" figure had been run by hand.
+* Afterwards (`463 tests`): the server no longer skips volumes without a planes CSV. It generates axial preset slices for them.
 
 ### What v3 taught us
 * **The fastest engine depends on the job.** The Phase 3.5 result decided the server design: Numba for nearest, the GPU for trilinear, each on its own thread.
@@ -139,7 +140,7 @@ Phase 3.5 turned a simple feature upgrade into a genuine systems-engineering res
 
 ## Final Project Snapshot
 * **Branch:** `main` (v2 and v3 merged)
-* **Test Suite:** **460 passed, 0 failed** (`python3 -m pytest -v`)
+* **Test Suite:** **463 passed, 0 failed** (`python3 -m pytest -v`)
 * **Entry Points:**
   * CLI: `python3 Ex0.py <file.nrrd> <file.csv> <file.mp4>`
   * Web UI: `streamlit run app.py`

@@ -29,7 +29,9 @@ def parse_args(argv=None):
                         help="address to listen on; a specific LAN address is also used for the QR code "
                              "(default: all networks, address detected automatically)")
     parser.add_argument("--port", type=int, default=8000)
-    parser.add_argument("--data", default=os.path.join(ROOT, "data"), help="folder with .nrrd and .csv files")
+    parser.add_argument("--data", default=os.path.join(ROOT, "data"),
+                        help="folder with .nrrd files; <name>.csv holds the preset planes of <name>.nrrd, "
+                             "and without it axial ones are generated (default: data)")
     parser.add_argument("--budget-gb", type=float, help="memory for volumes (default: 8, or half of the RAM)")
     parser.add_argument("--max-clients", type=int, default=MAX_CLIENTS, help="default: %(default)s")
     parser.add_argument("--no-flip", action="store_true", help="do not mirror slices like the video export")
@@ -68,7 +70,7 @@ def main(argv=None):
 
     store = VolumeStore(None if args.budget_gb is None else int(args.budget_gb * 1e9))
     start = time.perf_counter()
-    register_samples(store, args.data)
+    register_samples(store, args.data, flip=not args.no_flip)
     try:
         volumes = preload(store)
     except RuntimeError as err:

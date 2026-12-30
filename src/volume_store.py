@@ -1,6 +1,6 @@
 """Keep several 3D volumes hot in memory, within a byte budget.
 
-``VolumeStore`` holds a catalogue of volumes (NRRD + planes CSV) and loads them
+``VolumeStore`` holds a catalogue of volumes (NRRD + planes) and loads them
 on demand.  A hot volume is one uint8 host copy (Numba) plus one uint8 device
 copy shared by every PyTorch projector.  When a load would exceed the budget,
 the least recently used volumes that nobody is rendering are evicted first.
@@ -25,7 +25,7 @@ from dataclasses import dataclass
 import nrrd
 
 from .io_utils import load_nrrd_volume
-from .pipeline import load_valid_planes
+from .pipeline import PlaneReport, load_valid_planes
 from .projection_gpu import (
     INTERPOLATION_MODES,
     TORCH_AVAILABLE,
@@ -69,10 +69,10 @@ def hot_volume_nbytes(shape, device_name=None):
 class HotVolume:
     """A resident volume with its valid planes and ready-to-use projectors."""
 
-    def __init__(self, volume_id, nrrd_path, csv_path, device_name):
+    def __init__(self, volume_id, nrrd_path, csv_path, device_name, planes=None):
         self.id = volume_id
         self.volume, _, self.header = load_nrrd_volume(nrrd_path)
-        self.report = load_valid_planes(csv_path)
+        self.report = load_valid_planes(csv_path) if planes is None else PlaneReport(planes=list(planes))
         self.planes = self.report.planes
         self.shape = self.volume.shape
         self._cpu = Projector(self.volume, backend="cpu", interpolation="nearest")
@@ -115,24 +115,30 @@ class VolumeStore:
         if self.budget_bytes <= 0:
             raise ValueError("budget_bytes must be positive")
         self.device_name = select_device(device) if device is not None and TORCH_AVAILABLE else None
-        self._catalog = {}              # id -> (nrrd_path, csv_path, nbytes)
+        self._catalog = {}              # id -> (nrrd_path, csv_path, nbytes, planes)
         self._entries = OrderedDict()   # id -> _Entry, least recently used first
         self._cond = threading.Condition()
         self._hits = self._misses = self._evictions = 0
 
     # ------------------------------------------------------------------ catalogue
-    def register(self, volume_id, nrrd_path, csv_path):
-        """Add a volume to the catalogue (reads only the header, loads nothing)."""
+    def register(self, volume_id, nrrd_path, csv_path=None, planes=None):
+        """Add a volume to the catalogue (reads only the header, loads nothing).
+
+        Its planes come from ``csv_path``, or from ``planes``: a list of valid
+        ``(a1, a2, b, c)``, for a volume without a CSV.
+        """
+        if (csv_path is None) == (planes is None):
+            raise ValueError("give either csv_path or planes")
         shape = [int(s) for s in nrrd.read_header(str(nrrd_path))["sizes"]]
         if len(shape) != 3:
             raise ValueError(f"'{nrrd_path}' is not a 3D volume (sizes {shape})")
-        if not os.path.isfile(csv_path):
+        if csv_path is not None and not os.path.isfile(csv_path):
             raise FileNotFoundError(f"CSV file not found at '{csv_path}'")
         nbytes = hot_volume_nbytes(shape, self.device_name)
         with self._cond:
             if volume_id in self._catalog:
                 raise ValueError(f"volume '{volume_id}' is already registered")
-            self._catalog[volume_id] = (str(nrrd_path), str(csv_path), nbytes)
+            self._catalog[volume_id] = (str(nrrd_path), csv_path and str(csv_path), nbytes, planes)
 
     def ids(self):
         with self._cond:
@@ -175,7 +181,7 @@ class VolumeStore:
     def _pin(self, volume_id, timeout):
         deadline = time.monotonic() + timeout
         with self._cond:
-            nrrd_path, csv_path, nbytes = self._lookup(volume_id)
+            nrrd_path, csv_path, nbytes, planes = self._lookup(volume_id)
             if nbytes > self.budget_bytes:
                 raise VolumeBudgetError(f"volume '{volume_id}' needs {nbytes / 1e6:.1f} MB but the budget "
                                         f"is {self.budget_bytes / 1e6:.1f} MB")
@@ -200,7 +206,7 @@ class VolumeStore:
         try:
             if evicted and self.device_name is not None:
                 release_device_cache()
-            hot = HotVolume(volume_id, nrrd_path, csv_path, self.device_name)
+            hot = HotVolume(volume_id, nrrd_path, csv_path, self.device_name, planes)
         except BaseException:
             with self._cond:
                 del self._entries[volume_id]

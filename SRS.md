@@ -70,7 +70,7 @@ Companion documents: [Software Design Document (SDD)](SDD.md) · [README](README
 * **REQ-24 (UI Benchmarks):** The UI shall run the benchmark of REQ-19 on the loaded dataset and show the results as a table and charts.
 
 ### 3.6 Functional Requirements: Server
-* **REQ-25 (Server Entry Point):** The system shall start the server with `python3 -m server`, with options for the listening address, port, data folder, memory budget, number of clients and flip. A busy port or a folder without usable volumes shall give a clear error and exit code 1.
+* **REQ-25 (Server Entry Point):** The system shall start the server with `python3 -m server`, with options for the listening address, port, data folder, memory budget, number of clients and flip. The server shall offer every 3D volume in the data folder; for a volume without a planes CSV it shall generate axial preset slices. A busy port or a folder without usable volumes shall give a clear error and exit code 1.
 * **REQ-26 (Multiple Clients and Volumes):** The server shall serve many clients at the same time, each with its own volume, slice and interpolation mode. New clients shall be spread over the volumes.
 * **REQ-27 (Newest Request Wins):** At most one request per client shall wait. A newer request shall replace the waiting one and keep its place in the queue.
 * **REQ-28 (Input Checking):** Clients shall send only a volume id, a mode, and a slice index or the points of a plane, plus their last round trip. The server shall reject anything else with an error message and keep serving the other clients. Clients cannot upload files.

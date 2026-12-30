@@ -22,6 +22,7 @@ import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+import nrrd
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse, Response
 
@@ -30,7 +31,7 @@ from src.viewer import sample_csv_name
 
 from .metrics import LoadMonitor
 from .network import join_url, qr_svg
-from .planes import MAX_SIDE, parse_points, volume_orientation
+from .planes import MAX_SIDE, axial_planes, parse_points, volume_orientation
 from .scheduler import RenderScheduler, SliceRequest
 
 logger = logging.getLogger(__name__)
@@ -41,11 +42,26 @@ MAX_ROUND_TRIP_MS = 60_000
 
 
 # ----------------------------------------------------------------------------- volumes
-def register_samples(store, data_dir):
-    """Register every ``.nrrd`` in ``data_dir`` that has a matching planes CSV."""
+def preset_source(path, flip=True):
+    """Where the preset planes of a volume come from, as arguments for ``VolumeStore.register``.
+
+    Its planes CSV, or a generated axial sweep if there is no such file.
+    """
+    csv_path = path.with_name(sample_csv_name(path.stem))
+    if csv_path.exists():
+        return dict(csv_path=csv_path)
+    return dict(planes=axial_planes(nrrd.read_header(str(path)), flip))
+
+
+def register_samples(store, data_dir, flip=True):
+    """Register every 3D ``.nrrd`` in ``data_dir``, with or without a planes CSV."""
     for path in sorted(Path(data_dir).glob("*.nrrd")):
         try:
-            store.register(path.stem, path, path.with_name(sample_csv_name(path.stem)))
+            source = preset_source(path, flip)
+            store.register(path.stem, path, **source)
+            if "planes" in source:
+                logger.warning("%s has no %s: using %d generated axial slices",
+                               path.name, sample_csv_name(path.stem), len(source["planes"]))
         except Exception as err:  # one bad file must not stop the server
             logger.warning("Skipping %s: %s", path.name, err)
 

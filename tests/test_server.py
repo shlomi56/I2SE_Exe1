@@ -25,7 +25,9 @@ from server import __main__ as cli  # noqa: E402
 from server import network  # noqa: E402
 from server.app import create_app, parse_request, preload, register_samples  # noqa: E402
 from server.metrics import LATENCY_SAMPLES, LoadMonitor  # noqa: E402
+from server.planes import axial_planes  # noqa: E402
 from server.scheduler import RenderScheduler, SliceRequest, encode_jpeg  # noqa: E402
+from src.geometry import validate_plane_geometry  # noqa: E402
 from src.volume_store import VolumeStore  # noqa: E402
 
 NAMES = ["v0", "v1", "v2", "v3"]
@@ -47,7 +49,6 @@ def store(tmp_path_factory):
         nrrd.write(str(folder / f"{name}.nrrd"), volume)
         (folder / f"{name}.csv").write_text(
             "".join(f"2,2,{z},2,34,{z},34,2,{z},34,34,{z}\n" for z in range(1, PLANES * 3, 3)), encoding="utf-8")
-    nrrd.write(str(folder / "no_csv.nrrd"), np.zeros((4, 4, 4), dtype=np.uint8))
     (folder / "broken.nrrd").write_bytes(b"not an nrrd file")
     (folder / "broken.csv").write_text("", encoding="utf-8")
     nrrd.write(str(folder / "no_planes.nrrd"), np.zeros((4, 4, 4), dtype=np.uint8))
@@ -67,6 +68,56 @@ def test_preload_loads_everything_usable_and_skips_the_rest(store, volumes):
     assert [v["id"] for v in volumes] == NAMES
     assert all(v["planes"] == PLANES and v["shape"] == [40, 40, 18] for v in volumes)
     assert set(NAMES) <= {v["id"] for v in store.stats()["volumes"]}
+
+
+# Head-first: voxel axis 2 runs from inferior to superior.  Like MRHead: voxel axis 1 runs downwards.
+@pytest.mark.parametrize("header, axis, size", [
+    ({}, 2, (23, 29)),
+    ({"space": "left-posterior-superior", "space directions": [[0, 1, 0], [0, 0, -1], [-1.3, 0, 0]]}, 1, (29, 17)),
+])
+def test_volume_without_csv_gets_an_axial_sweep(tmp_path, caplog, header, axis, size):
+    shape = (30, 24, 18)
+    layers = np.arange(shape[axis], dtype=np.uint8) * 8 + 20
+    data = np.broadcast_to(layers.reshape([-1 if i == axis else 1 for i in range(3)]), shape).copy()
+    data.flat[0], data.flat[-1] = 0, 255  # full range, so loading does not rescale the grey levels
+    nrrd.write(str(tmp_path / "scan.nrrd"), data, header)
+    nrrd.write(str(tmp_path / "colour.nrrd"), np.zeros((3, 8, 8, 8), dtype=np.uint8))
+    nrrd.write(str(tmp_path / "flat.nrrd"), np.zeros((1, 8, 8), dtype=np.uint8))
+    store = VolumeStore(10**8)
+    register_samples(store, tmp_path)
+    volumes = preload(store)
+    assert [(v["id"], v["planes"], v["shape"]) for v in volumes] == [("scan", shape[axis], list(shape))]
+    assert "scan.nrrd has no scan.csv" in caplog.text
+    assert "colour.nrrd: not a 3D" in caplog.text and "flat.nrrd: too thin" in caplog.text
+
+    with store.acquire("scan") as hot:
+        assert all(validate_plane_geometry(*plane) for plane in hot.planes)
+        for mode in ("nearest", "trilinear"):
+            for layer, plane in enumerate(hot.planes):  # the whole layer, and nothing but this layer
+                image = hot.projector(mode).project(*plane)
+                assert image.shape == size
+                assert abs(np.median(image) - layers[layer]) <= 1 and np.count_nonzero(image) >= image.size - 1
+
+    async def client(port):
+        async with _connect(port) as ws:
+            hello = json.loads(await ws.recv())
+            assert hello["volumes"][0]["planes"] == shape[axis]
+            corner = [[2, 2, 9], [2, 20, 9], [20, 2, 9]]
+            for seq, cut in enumerate([dict(index=shape[axis] - 1), dict(points=corner)]):
+                await ws.send(json.dumps(dict(seq=seq, volume="scan", mode="nearest", **cut)))
+                assert _decode(await ws.recv())[0] == seq
+
+    with serve(store, volumes) as (port, _):
+        asyncio.run(client(port))
+
+
+def test_generated_sweep_matches_the_axial_view_of_the_page():
+    header = {"sizes": [30, 24, 18]}  # left, posterior, superior
+    for flip, columns in ((True, [29, 0]), (False, [0, 29])):  # b and c along the left axis
+        a1, a2, b, c = axial_planes(header, flip)[5]
+        assert [b[0], c[0]] == columns and [a1[0], a2[0]] == columns
+        assert a1[1] == a2[1] == 0 and b[1] == c[1] == 23  # front of the patient at the top
+        assert {p[2] for p in (a1, a2, b, c)} == {5}
 
 
 def test_preload_without_volumes_fails_clearly():
