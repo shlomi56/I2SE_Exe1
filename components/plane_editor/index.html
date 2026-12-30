@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<!-- Streamlit component (components.v1): the volume's box with a cutting plane whose points can be dragged.
+     No libraries and no build step.  Python side: __init__.py. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Cutting plane</title>
+<style>
+  :root { --background: #fff; --panel: #f0f2f6; --text: #31333f; --accent: #ff4b4b; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--background); color: var(--text); font: 14px/1.4 system-ui, sans-serif; }
+  canvas { display: block; width: 100%; height: 460px; touch-action: none; cursor: grab; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; padding: 8px 2px; }
+  .group { display: flex; gap: 6px; }
+  button { font: inherit; color: var(--text); background: var(--panel); border: 1px solid transparent;
+           border-radius: 8px; padding: 6px 12px; cursor: pointer; }
+  button:hover, button[aria-pressed=true] { border-color: var(--accent); }
+  button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  label { display: flex; gap: 6px; align-items: center; cursor: pointer; }
+  input { accent-color: var(--accent); }
+</style>
+</head>
+<body>
+<canvas id="scene" role="img" aria-label="3D view of the volume with the cutting plane. Drag a point to move it, drag the centre to shift the plane, drag elsewhere to turn the view."></canvas>
+<div class="row">
+  <div class="group" id="presets" role="group" aria-label="Reset the plane">
+    <button data-preset="axial">Axial</button>
+    <button data-preset="coronal">Coronal</button>
+    <button data-preset="sagittal">Sagittal</button>
+  </div>
+  <div class="group" id="corners" role="group" aria-label="Points of the plane">
+    <button data-corners="3">3 points</button>
+    <button data-corners="4">4 points</button>
+  </div>
+  <label title="Off: the slice changes when you let go"><input type="checkbox" id="live" checked autocomplete="off">Live update</label>
+</div>
+<script>
+"use strict";
+/* From here to "Messages" this is the code of the phone page (server/static/index.html), unchanged.
+   tests/test_plane_editor.py fails if the two differ. */
+/* ---- The cutting plane --------------------------------------------------------------
+   Kept as a centre, two unit vectors and three lengths instead of 3 or 4 points, so it
+   can only ever be an isosceles triangle or a flat isosceles trapezoid:
+
+        a1 --top-- a2        v: from the base to the top      height: along v
+         \  centre  /         u: from b to c                   top, base: half lengths
+          b --base-- c        a triangle has top = 0
+
+   Lengths are in voxels.  Every function returns a new plane.                          */
+const MIN_HALF = 2, MIN_HEIGHT = 4;
+const add = (p, q, k = 1) => [p[0] + k * q[0], p[1] + k * q[1], p[2] + k * q[2]];
+const scale = (p, k) => [p[0] * k, p[1] * k, p[2] * k];
+const dot = (p, q) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
+const cross = (p, q) => [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]];
+const unit = p => scale(p, 1 / Math.hypot(...p));
+const clamp = (x, low, high) => Math.min(high, Math.max(low, x));
+
+function corners(plane) {
+  const { centre, u, v, top, base, height } = plane;
+  const at = (x, y) => add(add(centre, u, x), v, y);
+  const lower = { b: at(-base, -height / 2), c: at(base, -height / 2) };
+  return top ? { a1: at(-top, height / 2), a2: at(top, height / 2), ...lower } : { a: at(0, height / 2), ...lower };
+}
+
+// Exact right angles again, and no side longer than the server accepts.
+function tidy(plane, maxSide) {
+  const limit = maxSide - 1, v = unit(plane.v), u = unit(add(plane.u, v, -dot(plane.u, v)));
+  const base = Math.min(plane.base, limit / 2), top = Math.min(plane.top, base);
+  const height = Math.min(plane.height, Math.sqrt(limit * limit - (base - top) ** 2));
+  return { centre: plane.centre, u, v, top, base, height };
+}
+
+// Moves one corner to `target`; the others follow so that the shape stays valid.  The
+// opposite edge keeps its distance from the centre, and the plane tilts around the centre.
+function moveCorner(plane, name, target, maxSide) {
+  const { centre, u, v, height } = plane, half = height / 2, d = add(target, centre, -1);
+  if (name === "a") {   // tip of the triangle: turn the whole plane towards it
+    const length = Math.hypot(...d);
+    if (length < 1e-6) return plane;
+    const to = scale(d, 1 / length), c = dot(v, to);
+    const turned = c < -0.9999 ? u : add(u, add(v, to), -dot(u, to) / (1 + c));   // the smallest rotation
+    return withEdges({ ...plane, u: turned, v: to }, Math.max(length, MIN_HEIGHT - half), half, true, maxSide);
+  }
+  const isTop = name[0] === "a", sx = name === "a1" || name === "b" ? -1 : 1, sy = isTop ? 1 : -1;
+  const n = cross(u, v), out = dot(d, n);
+  let x = Math.max(sx * dot(d, u), MIN_HALF), y = Math.max(sy * dot(d, v), MIN_HEIGHT - half);
+  const flat = Math.hypot(x, y), stretch = Math.hypot(flat, out) / flat;
+  // Tilt the in-plane direction of the corner towards the finger, and stretch to reach it.
+  const e = scale(add(scale(u, sx * x), v, sy * y), 1 / flat), f = cross(n, e);
+  const tilted = add(scale(e, 1 / stretch), n, out / flat / stretch);
+  const turn = w => add(scale(tilted, dot(w, e)), f, dot(w, f));
+  x *= stretch;
+  y = Math.max(y * stretch, MIN_HEIGHT - half);
+  const next = { ...plane, u: turn(u), v: turn(v) };
+  if (isTop) { next.top = x; next.base = Math.max(plane.base, x); }   // the top may not be longer than the base
+  else { next.base = x; next.top = Math.min(plane.top, x); }
+  return withEdges(next, isTop ? y : half, isTop ? half : y, isTop, maxSide);
+}
+
+// Height and centre from the distances of both edges to the old centre.
+function withEdges(plane, above, below, topMoved, maxSide) {
+  const next = tidy({ ...plane, height: above + below }, maxSide), cut = above + below - next.height;
+  if (topMoved) above -= cut; else below -= cut;
+  next.centre = add(plane.centre, next.v, (above - below) / 2);
+  return next;
+}
+
+// Range of k for which centre + k * direction stays inside the volume.
+function insideRange(centre, direction, shape) {
+  let low = -Infinity, high = Infinity;
+  for (let i = 0; i < 3; i++) if (Math.abs(direction[i]) > 1e-9) {
+    const p = -centre[i] / direction[i], q = (shape[i] - 1 - centre[i]) / direction[i];
+    low = Math.max(low, Math.min(p, q)); high = Math.min(high, Math.max(p, q));
+  }
+  return low <= high ? [low, high] : [0, 0];
+}
+
+// Patient directions (left, anterior, superior) as voxel vectors.
+function anatomy(volume) {
+  const opposite = { R: "L", P: "A", I: "S" }, axes = {};
+  (volume.orientation || ["L", "P", "S"]).forEach((letter, i) => {
+    const e = [0, 0, 0];
+    e[i] = letter in opposite ? -1 : 1;
+    axes[opposite[letter] || letter] = e;
+  });
+  return axes;
+}
+
+function project(p) {
+  const d = add(p, camera.middle, -1), depth = dot(d, camera.into);
+  const k = camera.zoom * camera.distance / (camera.distance + depth);
+  return { x: camera.x + k * dot(d, camera.right), y: camera.y - k * dot(d, camera.up), depth };
+}
+
+function unproject(x, y, depth) {
+  const k = camera.zoom * camera.distance / (camera.distance + depth);
+  return add(add(add(camera.middle, camera.right, (x - camera.x) / k), camera.up, (camera.y - y) / k), camera.into, depth);
+}
+
+function line(p, q, color, width, dash = []) {
+  ink.strokeStyle = color; ink.lineWidth = width; ink.setLineDash(dash);
+  ink.beginPath(); ink.moveTo(p.x, p.y); ink.lineTo(q.x, q.y); ink.stroke(); ink.setLineDash([]);
+}
+
+/* ---- Messages to and from Streamlit --------------------------------------------------
+   Every value sent makes Streamlit run the slice again.  So while dragging there is at
+   most one value on its way and one per INTERVAL; the newest plane always gets through.
+   Python answers with `ack`, the seq of the plane it has just drawn.                    */
+const $ = id => document.getElementById(id);
+const INTERVAL = 100, REPLY_TIMEOUT = 2000;   // ms
+let args = null;          // from Python: shape, orientation, presets, start, ack, max_side
+let seq = 0, waiting = 0, sentAt = -Infinity, timer = 0, timeout = 0;
+let changed = false;      // the plane differs from the one last sent
+
+const post = message => window.parent.postMessage({ isStreamlitMessage: true, ...message }, "*");
+// Rounded only to keep the message short.  With a short base and long legs, small errors
+// in b and c tilt the plane noticeably, hence 8 decimals.
+const points = () => Object.values(corners(plane)).map(p => p.map(x => Math.round(x * 1e8) / 1e8));
+
+function request() {
+  clearTimeout(timer);
+  if (!changed || waiting || (drag && !$("live").checked)) return;
+  const early = drag ? sentAt + INTERVAL - performance.now() : 0;   // the final plane does not wait
+  if (early > 0) { timer = setTimeout(request, early); return; }
+  changed = false;
+  waiting = ++seq;
+  sentAt = performance.now();
+  timeout = setTimeout(settle, REPLY_TIMEOUT);
+  post({ type: "streamlit:setComponentValue", dataType: "json", value: { seq, points: points(), plane } });
+}
+function settle() {
+  clearTimeout(timeout);
+  waiting = 0;
+  request();
+}
+
+window.addEventListener("message", event => {
+  if (event.source !== window.parent || !event.data || event.data.type !== "streamlit:render") return;
+  const first = !args, theme = event.data.theme;
+  args = event.data.args;
+  if (theme) {
+    for (const [name, key] of [["background", "backgroundColor"], ["panel", "secondaryBackgroundColor"],
+                               ["text", "textColor"], ["accent", "primaryColor"]])
+      if (theme[key]) document.documentElement.style.setProperty(`--${name}`, theme[key]);
+  }
+  if (first) {   // also after a reload or a change of mode: go on with the plane that Python remembers
+    seq = args.ack;
+    plane = args.start || args.presets.axial;
+    mark(args.start ? null : "axial");
+    post({ type: "streamlit:setFrameHeight", height: document.body.scrollHeight });
+  } else if (waiting && args.ack >= waiting) settle();
+  redraw();
+});
+
+/* ---- 3D view ---------------------------------------------------------------------- */
+const canvas = $("scene"), ink = canvas.getContext("2d");
+const ORANGE = "#e8833a", GREY = "#9c9c9c", HANDLE = 12, REACH = 26, DISTANCE = 4.2;
+let plane = null;
+let yaw = -0.55, pitch = 0.42;
+let camera = null;        // set by draw(), used to turn screen positions into voxels
+let drag = null;          // {id, handle, start: plane at the start, ...}
+let drawing = false;
+
+function mark(preset) {
+  for (const button of $("presets").children) button.setAttribute("aria-pressed", button.dataset.preset === preset);
+  for (const button of $("corners").children) button.setAttribute("aria-pressed", button.dataset.corners === (plane.top ? "4" : "3"));
+}
+function planeChanged(preset) {
+  mark(preset);
+  changed = true;
+  redraw();
+  request();
+}
+function redraw() {
+  if (drawing) return;
+  drawing = true;
+  requestAnimationFrame(() => { drawing = false; draw(); });
+}
+
+function look(volume, w, h) {
+  const { L, A, S } = anatomy(volume), back = scale(A, -1);
+  const across = add(scale(L, Math.cos(yaw)), back, Math.sin(yaw));
+  const away = add(scale(L, -Math.sin(yaw)), back, Math.cos(yaw));
+  // The box fits at every angle: 1.03 is how much the perspective enlarges its near side.
+  const size = Math.hypot(...volume.shape.map(s => s - 1));
+  return { middle: volume.shape.map(s => (s - 1) / 2), right: across,
+           up: add(scale(S, Math.cos(pitch)), away, Math.sin(pitch)),
+           into: add(scale(away, Math.cos(pitch)), S, -Math.sin(pitch)),
+           distance: size / 2 * DISTANCE, zoom: (Math.min(w, h) - 8) / size / 1.03, x: w / 2, y: h / 2 };
+}
+
+function draw() {
+  const volume = args, w = canvas.clientWidth, h = canvas.clientHeight, dpr = window.devicePixelRatio || 1;
+  if (!volume || !plane || !w || !h) return;
+  if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+    canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
+  }
+  ink.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ink.clearRect(0, 0, w, h);
+  const textColor = getComputedStyle(document.documentElement).getPropertyValue("--text");   // readable in both themes
+  camera = look(volume, w, h);
+
+  // Box: the three edges at the farthest corner lie behind the plane, the others in front.
+  const box = [0, 1, 2, 3, 4, 5, 6, 7].map(i => project([0, 1, 2].map(k => (i >> k & 1) * (volume.shape[k] - 1))));
+  const far = box.reduce((best, p, i) => p.depth > box[best].depth ? i : best, 0);
+  const edges = [];
+  for (let i = 0; i < 8; i++) for (let k = 0; k < 3; k++) if (!(i >> k & 1)) edges.push([i, i | 1 << k]);
+  const behind = ([i, j]) => i === far || j === far;
+  for (const [i, j] of edges.filter(behind)) line(box[i], box[j], GREY, 1.5, [4, 4]);
+
+  const shown = Object.entries(corners(plane)).map(([name, p]) => ({ name, ...project(p) }));
+  const outline = shown.length === 3 ? shown : [shown[0], shown[2], shown[3], shown[1]];   // a1, b, c, a2
+  ink.beginPath();
+  outline.forEach((p, i) => i ? ink.lineTo(p.x, p.y) : ink.moveTo(p.x, p.y));
+  ink.closePath();
+  ink.globalAlpha = 0.45; ink.fillStyle = ORANGE; ink.fill(); ink.globalAlpha = 1;
+  ink.strokeStyle = ORANGE; ink.lineWidth = 3; ink.lineJoin = "round"; ink.stroke();
+  for (const [i, j] of edges.filter(e => !behind(e))) line(box[i], box[j], GREY, 1.5);
+
+  // Axis names at the ends of the three edges that leave voxel (0, 0, 0).
+  ink.font = "12px system-ui, sans-serif"; ink.textAlign = "center"; ink.textBaseline = "middle"; ink.fillStyle = GREY;
+  ["x", "y", "z"].forEach((name, k) => {
+    const p = box[0], q = box[1 << k], length = Math.hypot(q.x - p.x, q.y - p.y) || 1;
+    ink.fillText(name, (p.x + q.x) / 2 + (q.y - p.y) / length * 11, (p.y + q.y) / 2 - (q.x - p.x) / length * 11);
+  });
+
+  // Centre handle, with an arrow along the normal showing where it can go.
+  const centre = project(plane.centre), n = cross(plane.u, plane.v), reach = Math.max(...volume.shape) * 0.16;
+  for (const side of [-1, 1]) {
+    const tip = project(add(plane.centre, n, side * reach)), dx = tip.x - centre.x, dy = tip.y - centre.y;
+    const length = Math.hypot(dx, dy);
+    if (length < 10) continue;
+    line(centre, tip, textColor, 2);
+    ink.fillStyle = textColor; ink.beginPath(); ink.moveTo(tip.x + dx / length * 6, tip.y + dy / length * 6);
+    ink.lineTo(tip.x - dy / length * 5, tip.y + dx / length * 5); ink.lineTo(tip.x + dy / length * 5, tip.y - dx / length * 5); ink.fill();
+  }
+  const dots = [{ name: "centre", ...centre }, ...shown].sort((p, q) => q.depth - p.depth);
+  for (const p of dots) {
+    const held = drag && drag.handle === p.name, r = p.name === "centre" ? 9 : HANDLE;
+    ink.beginPath(); ink.arc(p.x, p.y, held ? r + 4 : r, 0, 2 * Math.PI);
+    ink.fillStyle = p.name === "centre" ? textColor : ORANGE; ink.fill();
+    ink.lineWidth = 2; ink.strokeStyle = held ? textColor : "#0d1014"; ink.stroke();
+    if (p.name === "centre") continue;
+    ink.fillStyle = "#1d0f04"; ink.font = "bold 13px system-ui, sans-serif"; ink.fillText(p.name, p.x, p.y + 0.5);
+  }
+  camera.dots = dots;
+}
+
+canvas.onpointerdown = event => {
+  if (drag || !camera || !camera.dots || event.button) return;
+  const x = event.offsetX, y = event.offsetY;
+  // The closest point within reach.  Of two in the same place, the one in front.
+  const near = camera.dots.map(p => ({ ...p, gap: Math.hypot(p.x - x, p.y - y) })).filter(p => p.gap < REACH)
+    .sort((p, q) => p.gap - q.gap || p.depth - q.depth)[0];
+  canvas.setPointerCapture(event.pointerId);
+  drag = { id: event.pointerId, x, y, yaw, pitch, handle: near && near.name, start: plane };
+  if (near) {
+    drag.depth = near.depth;
+    drag.offset = [near.x - x, near.y - y];   // the point must not jump under the finger
+  }
+  if (drag.handle === "centre") {
+    const n = cross(plane.u, plane.v), step = Math.max(...args.shape) * 0.05;
+    const p = project(add(plane.centre, n, -step)), q = project(add(plane.centre, n, step));
+    const along = [(q.x - p.x) / 2 / step, (q.y - p.y) / 2 / step], speed = Math.hypot(...along);   // pixels per voxel
+    // Seen almost head-on, the normal has no direction on the screen: up means away from the viewer.
+    drag.normal = n;
+    drag.along = speed > 0.3 * camera.zoom ? scale([...along, 0], 1 / speed ** 2)
+                                           : [0, -(dot(n, camera.into) < 0 ? -1 : 1) / camera.zoom, 0];
+    drag.range = insideRange(plane.centre, n, args.shape);
+  }
+  redraw();
+};
+canvas.onpointermove = event => {
+  if (!drag || event.pointerId !== drag.id) return;
+  const x = event.offsetX, y = event.offsetY;
+  if (!drag.handle) {
+    yaw = drag.yaw - (x - drag.x) * 0.01;
+    pitch = clamp(drag.pitch + (y - drag.y) * 0.01, -1.5, 1.5);
+    return redraw();
+  }
+  if (drag.handle === "centre") {
+    const k = clamp((x - drag.x) * drag.along[0] + (y - drag.y) * drag.along[1], ...drag.range);
+    plane = { ...drag.start, centre: add(drag.start.centre, drag.normal, k) };
+  } else {
+    // Always from the plane at the start of the drag, so going back undoes everything.
+    const shape = args.shape, margin = 0.15 * Math.max(...shape);
+    const target = unproject(x + drag.offset[0], y + drag.offset[1], drag.depth)
+      .map((p, i) => clamp(p, -margin, shape[i] - 1 + margin));
+    plane = moveCorner(drag.start, drag.handle, target, args.max_side);
+  }
+  planeChanged(null);
+};
+canvas.onpointerup = canvas.onpointercancel = event => {
+  if (!drag || event.pointerId !== drag.id) return;
+  drag = null;
+  redraw();
+  request();   // the final plane, also without live update
+};
+canvas.oncontextmenu = event => event.preventDefault();
+new ResizeObserver(redraw).observe(canvas);
+
+for (const button of $("presets").children) button.onclick = () => {
+  if (!args) return;
+  const preset = args.presets[button.dataset.preset];
+  plane = tidy({ ...preset, top: plane.top ? preset.base : 0 }, args.max_side);
+  planeChanged(button.dataset.preset);
+};
+for (const button of $("corners").children) button.onclick = () => {
+  if (!args || !!plane.top === (button.dataset.corners === "4")) return;
+  plane = tidy({ ...plane, top: plane.top ? 0 : plane.base / 2 }, args.max_side);
+  planeChanged(null);
+};
+$("live").onchange = request;
+
+post({ type: "streamlit:componentReady", apiVersion: 1 });
+</script>
+</body>
+</html>

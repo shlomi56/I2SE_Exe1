@@ -14,6 +14,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 import benchmark
+from components.plane_editor import plane_editor, preset_planes, read_orientation, read_value
 from src import projection_gpu as pg
 from src.projection_gpu import Projector
 from src.viewer import (
@@ -35,6 +36,7 @@ DATA_DIR = ROOT / "data"
 DEFAULT_DATASET = "onion"
 # Sample volumes without planes of their own: use those of a volume with the same size and orientation.
 BORROWED_CSV = dict.fromkeys(("nautilus", "pomegranate", "gyroid_bone"), "croissant.csv")
+CSV_MODE, INTERACTIVE_MODE = "CSV planes", "Interactive 3D"
 
 st.set_page_config(page_title="Volume Slicer", page_icon=":material/view_in_ar:", layout="wide")
 
@@ -54,6 +56,11 @@ def load_planes(key, _source):
     return load_plane_report(_source)
 
 
+@st.cache_resource(show_spinner=False)
+def load_orientation(key, _source):
+    return read_orientation(_source)
+
+
 @st.cache_resource(show_spinner="Preparing projection backend...")
 def get_projector(volume_key, backend, interpolation, _volume):
     return Projector(_volume, backend=backend, interpolation=interpolation)
@@ -70,11 +77,14 @@ def sample_files():
 
 
 # ----------------------------------------------------------------------------- sidebar: data
-def choose_dataset():
-    """Return ``(name, volume_key, volume_source, planes_key, planes_source)`` or None."""
+def choose_dataset(interactive=False):
+    """Return ``(name, volume_key, volume_source, planes_key, planes_source)`` or None.
+
+    ``interactive``: the plane is placed by hand, so the last two are None.
+    """
     st.sidebar.header("Data")
     nrrds, csvs = sample_files()
-    sources = (["Sample data"] if nrrds and csvs else []) + ["Upload"]
+    sources = (["Sample data"] if nrrds and (csvs or interactive) else []) + ["Upload"]
     source = st.sidebar.radio("Source", sources, horizontal=True, key="source")
 
     def default_csv(volume_name):
@@ -86,14 +96,21 @@ def choose_dataset():
 
     if source == "Sample data":
         volume_name = st.sidebar.selectbox(
-            "Volume", nrrds, key="sample_volume", on_change=follow_volume,
+            "Volume", nrrds, key="sample_volume", on_change=None if interactive else follow_volume,
             index=nrrds.index(DEFAULT_DATASET) if DEFAULT_DATASET in nrrds else 0)
+        if interactive:
+            nrrd_path = DATA_DIR / f"{volume_name}.nrrd"
+            return volume_name, _path_key(nrrd_path), nrrd_path, None, None
         csv_name = st.sidebar.selectbox(
             "Cutting planes", csvs, key="sample_csv", index=csvs.index(default_csv(volume_name)))
         nrrd_path, csv_path = DATA_DIR / f"{volume_name}.nrrd", DATA_DIR / csv_name
         return volume_name, _path_key(nrrd_path), nrrd_path, _path_key(csv_path), csv_path
 
     nrrd_file = st.sidebar.file_uploader("Volume (.nrrd)", type=["nrrd"], key="upload_nrrd")
+    if interactive:
+        if nrrd_file is None:
+            return None
+        return Path(nrrd_file.name).stem, f"upload:{nrrd_file.file_id}", nrrd_file.getvalue(), None, None
     csv_file = st.sidebar.file_uploader("Cutting planes (.csv)", type=["csv"], key="upload_csv")
     if nrrd_file is None or csv_file is None:
         return None
@@ -102,7 +119,7 @@ def choose_dataset():
 
 
 # ----------------------------------------------------------------------------- sidebar: controls
-def choose_controls(n_planes):
+def choose_plane(n_planes):
     st.sidebar.header("Slice")
     # Seed/clamp through session state only (no widget default), so loading a
     # dataset with fewer planes cannot leave the slider out of range.
@@ -110,8 +127,10 @@ def choose_controls(n_planes):
         st.session_state["slice"] = min(n_planes // 2, n_planes - 1)
     elif st.session_state["slice"] > n_planes - 1:
         st.session_state["slice"] = n_planes - 1
-    index = st.sidebar.slider("Plane", 0, n_planes - 1, key="slice") if n_planes > 1 else 0
+    return st.sidebar.slider("Plane", 0, n_planes - 1, key="slice") if n_planes > 1 else 0
 
+
+def choose_controls(index=None):
     st.sidebar.header("Rendering")
     gpus = pg.available_gpu_devices()
     backend = st.sidebar.radio(
@@ -139,12 +158,22 @@ def resolve_projector(volume_key, volume, backend, interpolation):
 
 
 # ----------------------------------------------------------------------------- tabs
+def show_slice(frame, plane, title, projector, ctl, render_ms):
+    image = style_frame(frame, ctl["window"], ctl["level"], ctl["colormap"], flip=ctl["flip"])
+    st.image(upscale_for_display(image), width="stretch")
+    engine = "Numba" if projector.engine == "numba" else f"PyTorch {projector.device_name}"
+    st.caption(f"{title} · {frame.shape[1]}×{frame.shape[0]} px · "
+               f"{ctl['interpolation']} · {engine} · {render_ms:.1f} ms")
+    corners = pd.DataFrame([p for p in plane], index=["a1", "a2", "b", "c"], columns=["x", "y", "z"])
+    with st.expander("Plane coordinates"):
+        st.dataframe(corners.round(3))
+
+
 def viewer_tab(volume, planes, projector, ctl):
     plane = planes[ctl["index"]]
     start = time.perf_counter()
     frame = projector.project(*plane)
     render_ms = (time.perf_counter() - start) * 1e3
-    image = style_frame(frame, ctl["window"], ctl["level"], ctl["colormap"], flip=ctl["flip"])
 
     left, right = st.columns(2, gap="medium")
     with left:
@@ -152,13 +181,39 @@ def viewer_tab(volume, planes, projector, ctl):
         st.plotly_chart(build_scene_figure(volume.shape, planes, ctl["index"]), key="scene")
     with right:
         st.subheader("Projected slice")
-        st.image(upscale_for_display(image), width="stretch")
-        engine = "Numba" if projector.engine == "numba" else f"PyTorch {projector.device_name}"
-        st.caption(f"Plane {ctl['index']} of {len(planes) - 1} · {frame.shape[1]}×{frame.shape[0]} px · "
-                   f"{ctl['interpolation']} · {engine} · {render_ms:.1f} ms")
-        corners = pd.DataFrame([p for p in plane], index=["a1", "a2", "b", "c"], columns=["x", "y", "z"])
-        with st.expander("Plane coordinates"):
-            st.dataframe(corners.round(3))
+        show_slice(frame, plane, f"Plane {ctl['index']} of {len(planes) - 1}", projector, ctl, render_ms)
+
+
+@st.fragment
+def interactive_view(volume, orientation, projector, ctl):
+    """Slice of a plane that is dragged in 3D.  Dragging reruns only this function."""
+    try:
+        presets = preset_planes(volume.shape, orientation)
+    except ValueError as err:
+        st.error(f"Interactive mode needs a thicker volume: {err}")
+        return
+    # Volumes of the same size and orientation share a plane, so they can be compared.
+    space = "x".join(map(str, volume.shape)) + "-" + "".join(orientation)
+    key, kept = f"plane_editor_{space}", f"last_plane_{space}"
+    value = st.session_state.get(key) or st.session_state.get(kept)
+    left, right = st.columns(2, gap="medium")
+    with right:
+        st.subheader("Projected slice")
+        try:
+            plane, start, seq = read_value(value, presets)
+        except ValueError as err:  # the editor only makes valid planes; never pass on anything else
+            st.warning(f"This plane cannot be sliced: {err}")
+            plane, start, seq = read_value(None, presets)[0], None, value["seq"]
+        else:
+            st.session_state[kept] = value
+        begin = time.perf_counter()
+        frame = projector.project(*plane)
+        show_slice(frame, plane, "Interactive plane", projector, ctl, (time.perf_counter() - begin) * 1e3)
+    with left:  # after the slice: this tells the browser that the slice is done
+        st.subheader("3D view")
+        plane_editor(volume.shape, orientation, presets, start, seq, key)
+        st.caption("Drag an orange point to tilt or resize the plane, the centre to move it along its normal, "
+                   "and anywhere else to turn the view.")
 
 
 def export_tab(name, planes, projector, ctl):
@@ -272,9 +327,39 @@ def skipped_banner(report):
 
 
 # ----------------------------------------------------------------------------- main
+def interactive_main(dataset):
+    if dataset is None:
+        st.info("Upload a `.nrrd` volume in the sidebar to begin.")
+        return
+    name, volume_key, volume_source, _, _ = dataset
+    # Fixed places: a loading spinner must not push the editor aside, which would reload it and reset the view.
+    caption, view = st.empty(), st.container()
+    try:
+        volume, raw_dtype = load_volume(volume_key, volume_source)
+        orientation = load_orientation(volume_key, volume_source)
+    except Exception as err:  # bad upload: show it instead of a traceback
+        st.error(f"Could not load the dataset: {err}")
+        return
+    if volume.ndim != 3:
+        st.error(f"This file is not a 3D volume (sizes {list(volume.shape)}).")
+        return
+    ctl = choose_controls()
+    projector, warning = resolve_projector(volume_key, volume, ctl["backend"], ctl["interpolation"])
+    if warning:
+        st.sidebar.warning(warning)
+    caption.caption(f"**{name}** · volume {'×'.join(map(str, volume.shape))} ({raw_dtype}) · "
+                    f"video export and benchmarks are in the mode “{CSV_MODE}”")
+    with view:
+        interactive_view(volume, orientation, projector, ctl)
+
+
 def main():
     st.title("Volume Slicer")
-    dataset = choose_dataset()
+    mode = st.sidebar.radio("Cutting plane from", [CSV_MODE, INTERACTIVE_MODE], horizontal=True, key="plane_mode")
+    dataset = choose_dataset(interactive=mode == INTERACTIVE_MODE)
+    if mode == INTERACTIVE_MODE:
+        interactive_main(dataset)
+        return
     if dataset is None:
         st.info("Upload a `.nrrd` volume and a `.csv` of cutting planes in the sidebar to begin.")
         return
@@ -292,7 +377,7 @@ def main():
         st.error("The CSV contains no valid cutting planes.")
         return
 
-    ctl = choose_controls(len(planes))
+    ctl = choose_controls(choose_plane(len(planes)))
     projector, warning = resolve_projector(volume_key, volume, ctl["backend"], ctl["interpolation"])
     if warning:
         st.sidebar.warning(warning)

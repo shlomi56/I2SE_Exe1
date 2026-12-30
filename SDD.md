@@ -204,6 +204,10 @@ The CLI opens the writer with the size of the first valid plane and writes each 
 * **State and caching.** Volumes, plane reports and projectors are cached with `st.cache_resource`, keyed by file identity (path and modification time, or upload id) plus backend and interpolation. Moving the slice selector therefore only projects one plane.
 * **Layout.** Sidebar: data source, slice, rendering and display controls. Main area: skipped-row banner, then three tabs (Viewer, Export, Benchmarks).
 * **Viewer.** `build_scene_figure()` draws the bounding box, the path of plane centres and the active plane; the camera is kept when the slice changes. `style_frame()` applies window/level, colormap and flip to the projected slice.
+* **Interactive 3D mode.** `components/plane_editor/` is a static `components.v1` component (one HTML file, no build step) in which the points of the plane are dragged. `CSV planes` stays the default mode.
+  * *Shared code.* The dragging geometry is an unchanged copy of the phone page's (section 12.5), and a test fails if the two differ. Python imports the orientation, presets and `parse_points()` from `server/planes.py` and `server/drags.py`, which need no server packages.
+  * *Reruns.* The view is an `st.fragment`, so a drag reruns only the slice. While dragging, the browser sends at most one plane per 100 ms, and none before the previous slice is drawn: the slice comes first in the script, then the component receives the number of the plane as `ack`. Letting go always sends the final plane. "Live update" off sends only that one.
+  * *Measured* in headless Chromium on the Apple M4: 10 slices/s while dragging. From sending a plane to its image on the page took about 57 ms (p95 60–69 ms) for the onion and 64–67 ms (p95 69–88 ms) for a 500³ volume. Most of that is Streamlit's rerun, not the projection.
 * **Failure handling.** A file that cannot be loaded shows an error. A GPU request on a machine without one falls back to the CPU with a notice.
 * **Separation.** `app.py` contains only widgets and layout; everything else is in `src/viewer.py` and is unit tested without a browser.
 
@@ -228,7 +232,7 @@ The CLI opens the writer with the size of the first valid plane and writes each 
 
 ## 9. Testing Strategy
 
-The suite has 466 tests (`python3 -m pytest -v`).
+The suite has 498 tests (`python3 -m pytest -v`).
 
 | Area | File | Tests | Approach |
 | :--- | :--- | ---: | :--- |
@@ -240,6 +244,7 @@ The suite has 466 tests (`python3 -m pytest -v`).
 | Benchmark | `test_benchmark.py` | 4 | Smoke run on a small synthetic dataset |
 | UI logic | `test_viewer.py` | 17 | Styling, scene, export checked by decoding the MP4 |
 | UI flows | `test_app.py` | 10 | Headless Streamlit runs: controls, dataset switching, export, benchmark, skipped-row banner |
+| Interactive 3D mode | `test_plane_editor.py` | 32 | Geometry identical to the phone page; presets for three axis orders; invalid points; headless runs with planes sent in place of the browser. Dragging and throttling were checked by hand-run scripts in a real browser |
 | Concurrency | `test_concurrency.py` | 6 | Many threads render at once and every image is compared with the single-threaded result |
 | Volume memory | `test_volume_store.py` | 14 | Budget, eviction order, pinning, one shared load for concurrent callers |
 | Server and dashboard | `test_server.py` | 55 | Scheduler with a blocked render thread; a real server on a free port with 24 WebSocket clients, each checking that it gets the slice it asked for |

@@ -68,6 +68,7 @@ Companion documents: [Software Design Document (SDD)](SDD.md) · [README](README
 * **REQ-22 (Rendering and Display Controls):** The UI shall offer backend (`auto`/`cpu`/`gpu`), interpolation (`nearest`/`trilinear`), window/level contrast, colormap (Grayscale, Bone, Viridis, Inferno) and horizontal flip.
 * **REQ-23 (UI Export):** The UI shall export all valid planes to MP4 with the current settings (REQ-17) and offer the file for download.
 * **REQ-24 (UI Benchmarks):** The UI shall run the benchmark of REQ-19 on the loaded dataset and show the results as a table and charts.
+* **REQ-37 (Interactive 3D Mode):** As an alternative to CSV planes, which stay the default, the UI shall let users place the cutting plane in the 3D view as in REQ-35 (axial, coronal and sagittal presets), with only an `.nrrd` file. The slice shall follow while a point is dragged, with at most one plane per 100 ms and one being processed at a time, and shall always end on the final plane. Planes shall be checked as in REQ-36.
 
 ### 3.6 Functional Requirements: Server
 * **REQ-25 (Server Entry Point):** The system shall start the server with `python3 -m server`, with options for the listening address, port, data folder, memory budget, number of clients and flip. The server shall offer every 3D volume in the data folder; for a volume without a planes CSV it shall generate axial preset slices. A busy port or a folder without usable volumes shall give a clear error and exit code 1.
@@ -131,6 +132,7 @@ Measured results for NFR-01 to NFR-03 are in the [project summary](PROJECT_SUMMA
   3. User moves the slice selector and changes backend, interpolation or display settings.
   4. System updates the 3D view and the 2D slice.
 * **Alternative flows:**
+  * **1a. No plane file:** User chooses "Interactive 3D" and drags the points of the plane instead of moving the slice selector (REQ-37).
   * **2a. File cannot be read:** System shows an error message instead of the views.
   * **3a. GPU requested but not available:** System shows a notice and uses the CPU.
 
@@ -170,6 +172,7 @@ Measured results for NFR-01 to NFR-03 are in the [project summary](PROJECT_SUMMA
 | REQ-16 to REQ-18, NFR-04 | `src/video.py`, `src/pipeline.py`, `src/viewer.py` | `tests/test_phase1_refactor.py`, `tests/test_viewer.py` |
 | REQ-04, REQ-19 | `benchmark.py` | `tests/test_benchmark.py` |
 | REQ-03, REQ-20 to REQ-24 | `app.py`, `src/viewer.py` | `tests/test_app.py`, `tests/test_viewer.py` |
+| REQ-37 | `components/plane_editor/`, `app.py` | `tests/test_plane_editor.py`; dragging and update rate checked in a headless browser |
 | REQ-25, REQ-26, REQ-28, NFR-14 | `server/__main__.py`, `server/app.py`, `requirements-server.txt` | `tests/test_server.py` |
 | REQ-27 | `server/scheduler.py`, `server/app.py` | `tests/test_server.py` |
 | REQ-29, REQ-30, NFR-12 | `server/static/`, `server/network.py` | `tests/test_server.py`; page behaviour checked by hand in a simulated phone browser and on an iPhone |

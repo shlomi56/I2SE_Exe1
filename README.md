@@ -55,6 +55,8 @@ streamlit run app.py                                        # then open http://l
 
 Choose a sample or upload your own `.nrrd` and `.csv`. The page shows the plane in 3D next to its slice. You can set the backend, interpolation, window/level and colormap, export the video, and run the benchmark.
 
+To place the plane by hand instead, choose **Interactive 3D** at the top of the sidebar. Drag the 3 or 4 points of the plane, or start from an axial, coronal or sagittal one, and the slice follows. This mode needs only a `.nrrd` file.
+
 ### Benchmark and live server
 
 ```bash
@@ -100,6 +102,7 @@ flowchart LR
 ```text
 ├── Ex0.py, app.py, benchmark.py   # entry points: CLI, web UI, benchmark
 ├── src/                           # reading files, plane checks, projection engines, volume memory, video
+├── components/plane_editor/       # draggable 3D plane of the web UI
 ├── server/                        # live server, phone page, dashboard, load generator, capacity test
 ├── tests/                         # pytest suite
 ├── data/                          # sample volumes and planes
@@ -166,14 +169,14 @@ The server loads all eight at start, using 1,082 MB of its memory budget (Apple 
 | What it is | A command-line script | A modular engine with GPU support, benchmarks and a web UI | A server for many phones at once |
 | Users | One, offline | One, interactive | Many, live, on different volumes |
 | Key result | 1,967 FPS on a 500³ volume | 944 FPS trilinear on the GPU | About 190 clients on preset slices |
-| Automated tests | 133 | 269 | 466 |
+| Automated tests | 133 | 269 | 498 |
 
 The version 1 command still works unchanged. The [project summary](PROJECT_SUMMARY.md) covers every phase: what was built, what went wrong and what was learned.
 
 ## Tests
 
 ```bash
-python3 -m pytest -v      # 466 tests
+python3 -m pytest -v      # 498 tests
 ```
 
 Tests are skipped if they need a GPU, sample data or server packages that are missing. [SDD section 9](SDD.md#9-testing-strategy) lists what each file covers.

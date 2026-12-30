@@ -46,6 +46,7 @@ I2SE_Ex1/
 │   ├── pipeline.py             # load_valid_planes() -> PlaneReport, run_pipeline(), filter_valid_planes()
 │   ├── video.py                # StreamingVideoWriter (constant memory, gray or BGR frames, cv2.flip)
 │   └── viewer.py               # Streamlit-independent UI helpers (window/level, colormaps, 3D scene, export_mp4)
+├── components/plane_editor/    # Streamlit component of app.py: draggable 3D plane (index.html shares its geometry with server/static/index.html; keep both in step)
 ├── docs/
 │   ├── presentation.html       # six slides, self-contained; prints to PDF
 │   ├── DEMO_RUNBOOK.md         # demo commands, rehearsal checklist, backup video
@@ -76,6 +77,7 @@ I2SE_Ex1/
     ├── test_volume_store.py    # budget, LRU, pinning, concurrent loads
     ├── test_benchmark.py
     ├── test_viewer.py
+    ├── test_plane_editor.py    # interactive 3D mode of app.py
     ├── test_loadgen.py         # load generator, capacity arithmetic and report
     ├── test_interactive_plane.py  # planes placed by clients: checks, mixed-shape batches, live WebSockets
     ├── test_server.py          # scheduler, LAN address, live WebSocket clients (skips without server deps)
