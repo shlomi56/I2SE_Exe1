@@ -294,6 +294,24 @@ def test_limit_search(start):
         assert found <= limit and limit - found <= max(1, 0.04 * limit) and len(tried) <= 25
 
 
+def _fake_measure(holds):
+    """``capacity.measure`` with the outcome of each hold given by ``holds(clients, number of the hold)``."""
+    seen = []
+
+    def measure(server, workload, fps, clients, seconds, phase, mode):
+        seen.append(clients)
+        return dict(failures=[] if holds(clients, len(seen)) else ["late"])
+    return measure
+
+
+def test_repeats_step_down_until_a_load_always_holds(monkeypatch):
+    monkeypatch.setattr(capacity, "measure", _fake_measure(lambda clients, n: clients <= 150 or n == 1))
+    holds = capacity.repeat_holds(None, MIXED, 10, 168, 12)
+    assert [h["clients"] for h in holds] == [168] * 3 + [151] * 3 + [135] * 3
+    assert [bool(h["failures"]) for h in holds] == [False, True, True] + [True] * 3 + [False] * 3
+    assert capacity.repeat_holds(None, MIXED, 10, 0, 12) == []
+
+
 def test_link_capacity():
     # 10,000 bytes + 4 bytes WebSocket header = 7 packets with 90 bytes of framing each
     assert capacity.wire_bytes(10_000) == 10_004 + 7 * 90

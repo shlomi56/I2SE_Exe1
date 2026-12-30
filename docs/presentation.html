@@ -73,7 +73,7 @@
 <body>
 
 <section class="slide">
-  <h1>In three versions, a script for one user became a server for 190 clients</h1>
+  <h1>In three versions, a script for one user became a server for about 190 clients</h1>
   <div class="body">
     <table class="versions">
       <tr><th></th><th>Version 1</th><th>Version 2</th><th>Version 3</th></tr>
@@ -84,7 +84,7 @@
       <tr><td>Key result</td><td><b>1,967 FPS</b>nearest, on a 500³ volume (30 required)</td>
         <td><b>944 FPS</b>smooth trilinear slices on the GPU, on a 256×256×130 volume</td>
         <td><b>190 clients</b>at 10 preset slices per second each</td></tr>
-      <tr><td>Automated tests</td><td>133</td><td>269</td><td>459</td></tr>
+      <tr><td>Automated tests</td><td>133</td><td>269</td><td>460</td></tr>
     </table>
   </div>
   <div class="foot"><span>All measurements in this deck: Apple M4, 16 GB. The version 1 command still works unchanged.</span><span>1</span></div>
@@ -152,7 +152,7 @@
 </section>
 
 <section class="slide">
-  <h1>This laptop serves 190 clients, and rendering is the limit, not the network</h1>
+  <h1>This laptop serves about 190 clients on preset slices, limited by rendering, not the network</h1>
   <div class="body" style="grid-template-columns: 640px 1fr; gap: 56px">
     <div>
       <h2 style="margin-bottom: 14px">Clients at 10 preset slices per second each</h2>
@@ -220,7 +220,7 @@
     <table>
       <tr><th style="width: 230px"></th><th style="width: 440px">Desktop software</th><th>Thin client</th></tr>
       <tr><td class="muted small">The algorithm</td><td>Installed on every computer, easy to copy</td><td>Never leaves the server</td></tr>
-      <tr><td class="muted small">The data</td><td>A full copy for every user (125 MB for our 500³ volume)</td><td>One controlled copy, sent as slices of about 12 KB</td></tr>
+      <tr><td class="muted small">The data</td><td>A full copy for every user (125 MB for our 500³ volume)</td><td>One controlled copy, sent as slices: about 12&nbsp;KB for a preset one</td></tr>
       <tr><td class="muted small">The device</td><td>A computer with enough memory and a GPU</td><td>Any phone with a browser</td></tr>
       <tr><td class="muted small">Pricing</td><td>A licence that can be pirated</td><td>A subscription or pay per use</td></tr>
     </table>

@@ -5,7 +5,7 @@ This is a 3D medical volume slicing and projection pipeline built in Python (`nu
 
 v2 (merged to `main`, developed on macOS Apple Silicon inside `.venv`) added modular architecture, cross-platform GPU acceleration (Apple Metal `mps` / NVIDIA `cuda` / Numba CPU fallback), trilinear interpolation, benchmarking, and an interactive Streamlit web UI.
 
-v3 (merged to `main`, developed on branch `feature/v3-server`) added a multi-client server with a QR-code phone client, a live load dashboard, a measured capacity report and a cloud-scaling design (design only, no deployment). Background: `professor_expansion_guidelines.md`.
+v3 (merged to `main`, developed on branches `feature/v3-server` and `feature/v3-interactive-plane`) added a multi-client server with a QR-code phone client on which users drag the cutting plane in 3D, a live load dashboard, a measured capacity report and a cloud-scaling design (design only, no deployment). Background: `professor_expansion_guidelines.md`.
 
 ---
 
@@ -28,12 +28,14 @@ I2SE_Ex1/
 ├── benchmark.py                # CLI benchmark: Numba CPU vs. PyTorch GPU per-frame/batched (FPS & quality)
 ├── requirements.txt            # Project dependencies
 ├── requirements-server.txt     # Extra dependencies of server/ only
-├── README.md                   # Documentation, setup, screenshots, benchmark results
+├── README.md                   # What it does, quick start, key numbers, links to the other documents
 ├── SRS.md                      # Software Requirements Specification
 ├── SDD.md                      # Software Design Document (engine, validation, batching, server, capacity model, cloud design)
 ├── PROJECT_SUMMARY.md          # Engineering retrospective
 ├── CLAUDE.md                   # This file
-├── benchmark_results/          # Committed nearest-vs-trilinear comparison PNGs (used by README)
+├── professor_expansion_guidelines.md  # background for v3; historical, do not edit
+├── data/                       # tracked sample volumes and planes; add no new files
+├── benchmark_results/          # Committed nearest-vs-trilinear comparison PNGs (used by PROJECT_SUMMARY.md)
 ├── src/
 │   ├── __init__.py
 │   ├── io_utils.py             # parse_csv_planes(), parse_csv_planes_detailed() (records skipped rows), normalize_volume_to_uint8(), load_nrrd_volume()
@@ -47,6 +49,7 @@ I2SE_Ex1/
 ├── docs/
 │   ├── presentation.html       # six slides, self-contained; prints to PDF
 │   ├── DEMO_RUNBOOK.md         # demo commands, rehearsal checklist, backup video
+│   ├── DATASETS.md             # pictures and details of the files in data/
 │   ├── images/                 # dashboard screenshot used by README
 │   └── capacity/               # CAPACITY.md (report), steps.csv and results.json (raw data)
 ├── server/                     # Multi-client server: python3 -m server [--host H] [--port P]
@@ -133,7 +136,7 @@ Status: Phases 1–9 (including 3.5) are complete. Phase 10: documents are writt
 ### Phase 7: Multi-Client Server & Phone Client — done
 - `server/`: one FastAPI process with WebSockets, separate from Streamlit. Extra dependencies go in `requirements-server.txt`; server tests skip if they are missing.
 - Newest request wins: one pending slot per client. Two render threads: CPU (Numba nearest) and GPU (trilinear, small batches, max 4 for 500³ volumes).
-- Phone page (static HTML): volume picker, slice slider, image, **nearest by default with a trilinear toggle**. Clients send only a volume id, slice index and mode; no uploads. JPEG quality 80.
+- Phone page (static HTML): volume picker, slice slider, image, **nearest by default with a trilinear toggle**. Clients send only a volume id, a mode, and a slice index or (since Phase 11) the points of a plane; no uploads. JPEG quality 80.
 - QR code with the LAN address.
 - **Gate:** several clients view different volumes at the same time; full suite passes.
 
@@ -143,7 +146,7 @@ Status: Phases 1–9 (including 3.5) are complete. Phase 10: documents are writt
 
 ### Phase 9: Load Generator & Capacity Report — done
 - `python3 -m server.loadgen --clients N --fps M [--trilinear-ratio 0.2] [--ramp 20] [--mode arbitrary]`, easy to launch live next to real phones.
-- `python3 -m server.capacity` repeats the sweep (about 8 minutes, on an otherwise idle computer) and rewrites `docs/capacity/`; `--arbitrary-only` repeats just the check with dragged 3D planes.
+- `python3 -m server.capacity` repeats the sweep (about 10 minutes, on an otherwise idle computer) and rewrites `docs/capacity/`; `--arbitrary-only` repeats just the check with dragged 3D planes, including the repeats on a fresh server.
 - Capacity report: maximum resident volumes and concurrent clients (compute vs. 1 and 10 Gbps), from measured server throughput.
 - **Gate:** measured limits replace the calculated ones.
 
@@ -151,7 +154,8 @@ Status: Phases 1–9 (including 3.5) are complete. Phase 10: documents are writt
 - Update `SDD.md` (server, capacity model, cloud design), `SRS.md`, `README.md` ("Run the live demo"); about six slides; backup video of the load test.
 - **Gate:** full rehearsal on the demo network.
 
-### Phase 11: Interactive Plane on the Phone
+### Phase 11: Interactive Plane on the Phone — done
 - Slice requests accept `points` (`[a, b, c]` or `[a1, a2, b, c]`) instead of `index`, which stays unchanged. `server/planes.py` checks geometry and limits images to 1024 × 1024 pixels.
 - Phone page: 3D box on a plain canvas (no libraries), draggable points and centre, 3/4-point modes, anatomical presets, and the preset slider.
+- Load tests with dragged planes (`--mode arbitrary`) showed that MPS compiles its operations again for every new tensor size, so `src/projection_gpu.py` pads its working sizes on MPS.
 - **Gate:** full suite passes, and the page works on a real phone.

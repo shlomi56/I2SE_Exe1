@@ -6,7 +6,7 @@ Companion documents: [Software Design Document (SDD)](SDD.md) · [README](README
 
 ## 1. Introduction
 * **Purpose:** To define the functional and non-functional requirements of the 3D-to-2D medical scan projection application, version 3.
-* **Scope:** The system ingests a 3D scan in NRRD format, reads cutting planes from a CSV file, projects each plane to a 2D image, and outputs the sequence as an MP4 video. Version 2 keeps the original command-line tool and adds input validation with reporting, a GPU projection engine with trilinear interpolation, a benchmark tool and an interactive web UI. Version 3 adds a server that lets many phones and computers slice several volumes at the same time, a live load dashboard, a load generator and a measured capacity report. Running the system in the cloud is designed ([SDD section 15](SDD.md#15-cloud-scaling-design)) but not implemented.
+* **Scope:** The system ingests a 3D scan in NRRD format, reads cutting planes from a CSV file, projects each plane to a 2D image, and outputs the sequence as an MP4 video. Version 2 keeps the original command-line tool and adds input validation with reporting, a GPU projection engine with trilinear interpolation, a benchmark tool and an interactive web UI. Version 3 adds a server that lets many phones and computers slice several volumes at the same time and place their own cutting plane in a 3D view, a live load dashboard, a load generator and a measured capacity report. Running the system in the cloud is designed ([SDD section 15](SDD.md#15-cloud-scaling-design)) but not implemented.
 * **Definitions:**
   * **NRRD:** Nearly Raw Raster Data, a format for n-dimensional medical image volumes.
   * **FPS:** Frames Per Second, the unit of processing speed and video playback.
@@ -27,7 +27,7 @@ Companion documents: [Software Design Document (SDD)](SDD.md) · [README](README
 * **Operating Environment:** Python 3.9+ on macOS, Linux or Windows with `numpy`, `numba`, `pynrrd`, `opencv-python`, `torch`, `streamlit` and `plotly`. The server also needs the packages in `requirements-server.txt`. A GPU (Apple Silicon or NVIDIA) is optional.
 * **Constraints:**
   * The v1 command-line format and the v1 public Python functions must keep working unchanged.
-  * Sample data, generated videos and the virtual environment are not added to version control.
+  * Generated videos, the virtual environment and new data files are not added to version control. The five sample volumes and their plane files are part of the repository.
 * **Assumptions:**
   * Plane coordinates are voxel indices of the volume, not physical (millimetre) positions.
   * A 4-point row lists its points in the order `a1, a2, b, c`.
@@ -78,8 +78,8 @@ Companion documents: [Software Design Document (SDD)](SDD.md) · [README](README
 * **REQ-30 (Joining by QR Code):** The server shall show a QR code in the terminal, on the dashboard and full screen at `/join`. The code shall contain an address other devices can reach, never `127.0.0.1`. If there is none, the server shall say so.
 * **REQ-31 (Load Dashboard):** `/dashboard` shall show, updated every second: clients, slices per second for each render thread, p50 and p95 round trip measured by the clients, busy share of each render thread, volume memory against the budget, and the load per volume. Thread busy time shall not be labelled as GPU utilization.
 * **REQ-32 (Volume Memory):** Resident volumes shall stay within a configurable budget (default: 8 GB, or half of the main memory if that is less). When it is full, the least recently used volume that is not in use shall be evicted.
-* **REQ-33 (Load Generator):** The system shall simulate a chosen number of phones with a chosen slider speed, trilinear share and ramp, against a local or remote server, and report throughput, latency, dropped positions and slice size.
-* **REQ-34 (Capacity Report):** The system shall measure the largest number of clients that meets NFR-10 and write a report comparing it with the memory budget and with 1 and 10 Gbps links.
+* **REQ-33 (Load Generator):** The system shall simulate a chosen number of phones, which scrub through preset slices or drag 3D planes, with a chosen speed, trilinear share and ramp, against a local or remote server, and report throughput, latency, dropped positions and slice size.
+* **REQ-34 (Capacity Report):** The system shall measure the largest number of clients that meets NFR-10 and write a report comparing it with the memory budget and with 1 and 10 Gbps links. It shall also measure this limit for planes dragged in the 3D view.
 * **REQ-35 (Interactive Plane):** The phone page shall show the volume's bounding box and the cutting plane in 3D. Users shall be able to turn the view, drag each point of the plane (3 or 4 points), move the plane along its normal, and reset it to an axial, coronal, sagittal or oblique plane. Every plane the page sends shall be a valid isosceles triangle or flat isosceles trapezoid.
 * **REQ-36 (Plane Checking):** The server shall check every plane it receives with the geometry rules of this document, and shall reject planes that are not flat and symmetric or whose image would be larger than 1024 × 1024 pixels.
 
@@ -87,20 +87,19 @@ Companion documents: [Software Design Document (SDD)](SDD.md) · [README](README
 * **NFR-01 (Minimum Performance):** Projection shall run at no less than 30 FPS on a 500 × 500 × 500 volume.
 * **NFR-02 (Target Performance):** Projection should exceed 100 FPS on a 500 × 500 × 500 volume.
 * **NFR-03 (Backend Parity):** PyTorch nearest-neighbour output shall be identical to the CPU kernel on devices with 64-bit floats (CPU, CUDA), and shall agree on at least 99.5% of pixels of every plane on MPS, which has 32-bit floats only (measured: 99.996% or better on the sample datasets).
-* **NFR-04 (Bounded Memory):** Memory use during export shall not grow with the number of frames; GPU memory per pass shall be bounded by the batch limit of REQ-15.
+* **NFR-04 (Bounded Memory):** Memory use during export shall not grow with the number of frames; GPU memory per pass shall be bounded by the batch limit of REQ-15 (on MPS, padding can raise it to about 1.6 times that limit).
 * **NFR-05 (Robustness):** A missing input file, an unreadable row, an invalid plane or a video file that cannot be opened shall produce a clear message, never an unhandled exception.
 * **NFR-06 (Portability):** The system shall run without a GPU, using the CPU for every feature.
 * **NFR-07 (Testability):** All requirements above shall be covered by an automated `pytest` suite that passes in full (`python3 -m pytest -v`).
 * **NFR-08 (Modularity):** Input, validation, projection, video output and UI logic shall live in separate modules with no dependency from the core modules on the UI.
-
 * **NFR-09 (Concurrency Safety):** Projection functions may be called from any number of threads without crashing or changing the result.
 * **NFR-10 (Service Level):** A load counts as served when, separately for nearest and trilinear clients, the p95 round trip on the server machine is at most 100 ms, at most 5% of slider positions are dropped, and there are no errors or timeouts.
-* **NFR-11 (Classroom Capacity):** The server shall meet NFR-10 with at least 100 clients at 10 slices per second, 20% of them trilinear (measured: 190).
+* **NFR-11 (Classroom Capacity):** The server shall meet NFR-10 with at least 100 clients at 10 slices per second, 20% of them trilinear (measured: about 190 with preset slices; with planes dragged in 3D, 150 in every repeat and 168 at the edge).
 * **NFR-12 (Offline Operation):** The server and its pages shall work on a local network without internet access.
 * **NFR-13 (Dashboard Overhead):** Watching the dashboard shall not noticeably reduce throughput.
 * **NFR-14 (Separate Dependencies):** The CLI, benchmark and Streamlit UI shall not need the server packages.
 
-Measured results for NFR-01 to NFR-03 are in the [README](README.md#benchmark-results), and for NFR-10 and NFR-11 in the [capacity report](docs/capacity/CAPACITY.md).
+Measured results for NFR-01 to NFR-03 are in the [project summary](PROJECT_SUMMARY.md#appendix-measurements), and for NFR-10 and NFR-11 in the [capacity report](docs/capacity/CAPACITY.md).
 
 ## 4. Appendices
 
@@ -145,7 +144,7 @@ Measured results for NFR-01 to NFR-03 are in the [README](README.md#benchmark-re
 * **Actor:** Visitor.
 * **Precondition:** The phone is on the same network as the server.
 * **Main success flow:**
-  1. Visitor scans the QR code and the page opens with a volume and its middle slice.
+  1. Visitor scans the QR code and the page opens with a volume and an axial plane through its centre, in the 3D view.
   2. Visitor drags the points or the centre of the plane in the 3D view; the image follows, always showing the newest plane.
   3. Visitor switches volume or interpolation.
 * **Alternative flows:**
@@ -171,14 +170,18 @@ Measured results for NFR-01 to NFR-03 are in the [README](README.md#benchmark-re
 | REQ-16 to REQ-18, NFR-04 | `src/video.py`, `src/pipeline.py`, `src/viewer.py` | `tests/test_phase1_refactor.py`, `tests/test_viewer.py` |
 | REQ-04, REQ-19 | `benchmark.py` | `tests/test_benchmark.py` |
 | REQ-03, REQ-20 to REQ-24 | `app.py`, `src/viewer.py` | `tests/test_app.py`, `tests/test_viewer.py` |
-| NFR-01, NFR-02 | `src/projection_cpu.py`, `src/projection_gpu.py` | `benchmark.py` (results in README) |
 | REQ-25, REQ-26, REQ-28, NFR-14 | `server/__main__.py`, `server/app.py`, `requirements-server.txt` | `tests/test_server.py` |
 | REQ-27 | `server/scheduler.py`, `server/app.py` | `tests/test_server.py` |
-| REQ-29, REQ-30, NFR-12 | `server/static/`, `server/network.py` | `tests/test_server.py`; page behaviour checked by hand in a simulated phone browser |
+| REQ-29, REQ-30, NFR-12 | `server/static/`, `server/network.py` | `tests/test_server.py`; page behaviour checked by hand in a simulated phone browser and on an iPhone |
 | REQ-31, NFR-13 | `server/metrics.py`, `server/static/dashboard.html` | `tests/test_server.py`; overhead measured by hand |
 | REQ-32 | `src/volume_store.py` | `tests/test_volume_store.py`, `tests/test_loadgen.py` |
-| REQ-35 | `server/static/index.html` | `tests/test_interactive_plane.py` (controls present); behaviour checked in a simulated phone browser |
-| REQ-36 | `server/planes.py` | `tests/test_interactive_plane.py` |
-| REQ-33 | `server/loadgen.py` | `tests/test_loadgen.py` |
+| REQ-33 | `server/loadgen.py`, `server/drags.py` | `tests/test_loadgen.py` |
 | REQ-34, NFR-10, NFR-11 | `server/capacity.py`, `server/capacity_report.py` | `tests/test_loadgen.py`; results in the [capacity report](docs/capacity/CAPACITY.md) |
+| REQ-35 | `server/static/index.html` | `tests/test_interactive_plane.py` (controls present); behaviour checked in a simulated phone browser and on an iPhone |
+| REQ-36 | `server/planes.py` | `tests/test_interactive_plane.py` |
+| NFR-01, NFR-02 | `src/projection_cpu.py`, `src/projection_gpu.py` | `benchmark.py` (results in the [project summary](PROJECT_SUMMARY.md#appendix-measurements)) |
+| NFR-05 | `src/io_utils.py`, `src/pipeline.py`, `app.py`, `server/app.py` | `tests/test_ex0_generalized.py`, `tests/test_validation_reporting.py`, `tests/test_app.py`, `tests/test_server.py` |
+| NFR-06 | `src/projection_gpu.py` | `tests/test_gpu_parity.py`, which always runs on the CPU device too |
+| NFR-07 | `tests/` | `python3 -m pytest -v` |
+| NFR-08 | `src/` | By design ([SDD section 2](SDD.md#2-architecture)); `src/viewer.py` is tested without Streamlit in `tests/test_viewer.py` |
 | NFR-09 | `src/projection_cpu.py`, `src/projection_gpu.py` | `tests/test_concurrency.py` |

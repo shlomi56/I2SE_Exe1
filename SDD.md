@@ -2,7 +2,7 @@
 
 **Product:** 3D-to-2D Volume Plane Projection (`I2SE_Ex1`) · **Version:** 3.0
 
-This document describes how the system is built. Sections 2 to 7 cover the slicing engine and the single-user tools (version 2). Sections 11 to 15 cover the multi-client server, its capacity and the cloud design (version 3). What the system must do is defined in the [Software Requirements Specification (SRS)](SRS.md); requirement IDs below (REQ-xx, NFR-xx) refer to it. Setup, usage and measured results are in the [README](README.md).
+This document describes how the system is built. Sections 2 to 7 cover the slicing engine and the single-user tools (version 2, except section 5.4, which was added in version 3). Sections 11 to 15 cover the multi-client server, its capacity and the cloud design (version 3). What the system must do is defined in the [Software Requirements Specification (SRS)](SRS.md); requirement IDs below (REQ-xx, NFR-xx) refer to it. Setup and usage are in the [README](README.md), and all benchmark results are in the [project summary](PROJECT_SUMMARY.md#appendix-measurements).
 
 ## 1. Design Goals
 
@@ -180,7 +180,7 @@ The first GPU engine projected one plane per call. On Apple MPS it ran at 224 FP
 
 ### 5.3 Result and limits
 
-On Apple M4 (Onion, 120 planes) batching raised nearest from 224 to about 2,000 FPS and trilinear from 165 to about 1,000 FPS. Numba is still faster for nearest on this hardware, because PyTorch executes each step as a separate pass over the samples. The gain is small on the 500³ volume: frames are large, and the volume exceeds 2²⁴ voxels, which forces 64-bit index arithmetic on MPS. Full numbers are in the [README](README.md#benchmark-results).
+On Apple M4 (Onion, 120 planes) batching raised nearest from 224 to about 2,000 FPS and trilinear from 165 to about 1,000 FPS. Numba is still faster for nearest on this hardware, because PyTorch executes each step as a separate pass over the samples. The gain is small on the 500³ volume: frames are large, and the volume exceeds 2²⁴ voxels, which forces 64-bit index arithmetic on MPS. Full numbers are in the [project summary](PROJECT_SUMMARY.md#appendix-measurements).
 
 ### 5.4 Working sizes on MPS (Phase 11)
 
@@ -228,31 +228,31 @@ The CLI opens the writer with the size of the first valid plane and writes each 
 
 ## 9. Testing Strategy
 
-The suite has 459 tests (`python3 -m pytest -v`).
+The suite has 460 tests (`python3 -m pytest -v`).
 
-| Area | File | Approach |
-| :--- | :--- | :--- |
-| v1 behaviour | `test_ex0.py`, `test_ex0_generalized.py` | Regression tests through the `Ex0` public API |
-| Refactor | `test_phase1_refactor.py` | Re-exports, `bool` results, flip in a decoded video |
-| Validation and reporting | `test_validation_reporting.py` | Non-isosceles triangles through validator, pipeline and CLI (including a spy proving the kernel is never called for them); 5-point and other unreadable rows through parser, logging, CLI and UI report |
-| Backend parity | `test_gpu_parity.py` | Numba vs. PyTorch on hand-made, random and real planes, on every available device; trilinear exactness on a linear volume; batching order and chunk boundaries |
-| Working sizes | `test_size_buckets.py` | Padded and unpadded passes compared byte by byte, on every device, for planes of unaligned size, alone and in batches; number of working sizes; on MPS, new sizes timed against known ones |
-| Benchmark | `test_benchmark.py` | Smoke run on a small synthetic dataset |
-| UI logic | `test_viewer.py` | Styling, scene, export checked by decoding the MP4 |
-| UI flows | `test_app.py` | Headless Streamlit runs: controls, dataset switching, export, benchmark, skipped-row banner |
-| Concurrency | `test_concurrency.py` | Many threads render at once and every image is compared with the single-threaded result |
-| Volume memory | `test_volume_store.py` | Budget, eviction order, pinning, one shared load for concurrent callers |
-| Server and dashboard | `test_server.py` | Scheduler with a blocked render thread; a real server on a free port with 24 WebSocket clients, each checking that it gets the slice it asked for |
-| Planes placed by clients | `test_interactive_plane.py` | Valid, invalid, malformed and oversized points; mixed shapes in one batch; 24 WebSocket clients with their own planes, each image compared with a single render of that plane |
-| Load generator and capacity | `test_loadgen.py` | Simulated phones against slow, silent and disconnecting servers; counts compared with a real server; report arithmetic |
+| Area | File | Tests | Approach |
+| :--- | :--- | ---: | :--- |
+| v1 behaviour | `test_ex0.py`, `test_ex0_generalized.py` | 9 + 124 | Regression tests through the `Ex0` public API |
+| Refactor | `test_phase1_refactor.py` | 8 | Re-exports, `bool` results, flip in a decoded video |
+| Validation and reporting | `test_validation_reporting.py` | 31 | Non-isosceles triangles through validator, pipeline and CLI (including a spy proving the kernel is never called for them); 5-point and other unreadable rows through parser, logging, CLI and UI report |
+| Backend parity | `test_gpu_parity.py` | 69 | Numba vs. PyTorch on hand-made, random and real planes, on every available device; trilinear exactness on a linear volume; batching order and chunk boundaries |
+| Working sizes | `test_size_buckets.py` | 13 | Padded and unpadded passes compared byte by byte, on every device, for planes of unaligned size, alone and in batches; number of working sizes; on MPS, new sizes timed against known ones |
+| Benchmark | `test_benchmark.py` | 4 | Smoke run on a small synthetic dataset |
+| UI logic | `test_viewer.py` | 17 | Styling, scene, export checked by decoding the MP4 |
+| UI flows | `test_app.py` | 7 | Headless Streamlit runs: controls, dataset switching, export, benchmark, skipped-row banner |
+| Concurrency | `test_concurrency.py` | 6 | Many threads render at once and every image is compared with the single-threaded result |
+| Volume memory | `test_volume_store.py` | 14 | Budget, eviction order, pinning, one shared load for concurrent callers |
+| Server and dashboard | `test_server.py` | 52 | Scheduler with a blocked render thread; a real server on a free port with 24 WebSocket clients, each checking that it gets the slice it asked for |
+| Planes placed by clients | `test_interactive_plane.py` | 64 | Valid, invalid, malformed and oversized points; mixed shapes in one batch; 24 WebSocket clients with their own planes, each image compared with a single render of that plane |
+| Load generator and capacity | `test_loadgen.py` | 42 | Simulated phones against slow, silent and disconnecting servers; counts compared with a real server; simulated drags; limit search, repeats and report arithmetic |
 
-The server tests are skipped if the packages in `requirements-server.txt` are missing.
+The server tests are skipped if the packages in `requirements-server.txt` are missing, and tests that need the sample data if `data/` is missing. GPU tests run on the PyTorch CPU device and on every GPU found.
 
 ## 10. Known Limitations
 
 * **Point order of 4-point rows.** Rows are read as `a1, a2, b, c`. A file that lists the points in another order (for example `a1, b, a2, c`) is read differently and may be rejected as non-isosceles.
 * **Coordinates are voxel indices.** Voxel spacing in the NRRD header is not applied.
-* **Geometry checks are limited** to finite coordinates, equal legs and top ≤ base. Zero-area and non-coplanar shapes are not rejected; zero-size planes render as a 10 × 10 black frame.
+* **Geometry checks of CSV planes are limited** to finite coordinates, equal legs and top ≤ base. Zero-area and non-coplanar shapes are not rejected; zero-size planes render as a 10 × 10 black frame. Planes placed by clients are checked more strictly (section 12.2).
 * **Half-pixel gaps.** When a row's horizontal offset is exactly `.5`, two neighbouring samples round into the same column and the next column stays black. The GPU engine reproduces this to stay identical to the reference kernel.
 * **Sampling step.** Samples are taken one voxel apart along each row and the first row is one step from the top edge, as in v1.
 * **Video codec.** `mp4v` plays in desktop players; some browsers cannot play it inline.
@@ -321,6 +321,9 @@ flowchart LR
 | `server/planes.py` | Checks planes placed by clients; reads the patient orientation from the NRRD header |
 | `server/network.py` | Address detection, QR code, open-file limit |
 | `server/metrics.py` | `LoadMonitor`: the figures behind the dashboard |
+| `server/loadgen.py` | Simulated phones (section 14) |
+| `server/drags.py` | Simulated drags of the 3D plane, a port of the page's geometry |
+| `server/capacity.py`, `server/capacity_report.py` | Capacity measurement, and the report written from its results |
 | `server/static/` | Phone page, QR page and dashboard: plain HTML with no external files, so they work offline |
 
 ### 12.2 Protocol
@@ -378,18 +381,18 @@ Three independent limits decide how many clients one machine can serve. The [cap
 | Limit | Model | Result on Apple M4, 16 GB |
 | :--- | :--- | :--- |
 | Memory | budget ÷ bytes per volume | 455 volumes of 256×256×130 or 31 of 500³ in 8 GB |
-| Rendering | measured with simulated phones until NFR-10 is missed | 190 clients (80% nearest, 20% trilinear, 10 slices/s each) |
+| Rendering | measured with simulated phones until NFR-10 is missed | about 190 clients (preset slices, 80% nearest, 20% trilinear, 10 slices/s each) |
 | Network | link speed ÷ (bytes per slice on the wire × slices/s) | 972 clients at 1 Gbps, 9,721 at 10 Gbps |
 
 **Rendering is the limit**, by a factor of five over a 1 Gbps link. Memory limits how many different volumes are ready, not how many clients can share them.
 
-`server.loadgen` simulates the phone page: one request on its way at a time, always for the newest position. `server.capacity` raises the number of clients until the service level is missed, narrows the limit to about 4% and confirms it for 12 seconds.
+`server.loadgen` simulates the phone page: one request on its way at a time, always for the newest position. `server.capacity` raises the number of clients until the service level is missed, narrows the limit to about 4% and confirms it for 12 seconds. The limit of 190 is right at the edge of the service level: a later check gave a p95 of about 105 ms.
 
 Limits of the measurement:
 
 * The simulated clients ran on the server machine, so the server numbers are conservative lower bounds. The gain from moving them elsewhere is not known and may be modest, because a render thread was the bottleneck while the computer was at most half busy.
 * Round trips contain no network delay, and the network limits are calculated, not measured. They do not apply to Wi-Fi.
-* These limits are for preset slices. With random planes dragged in the 3D view (`server.capacity --arbitrary-only`, drags simulated by `server/drags.py`), the mixed load at 10 slices/s held at 168 clients, at 4.5 KB per slice. That is the edge; 150 clients held in every repeat. These planes have about half the pixels of the preset slices, and larger ones cost more.
+* These limits are for preset slices. With random planes dragged in the 3D view (`server.capacity --arbitrary-only`, drags simulated by `server/drags.py`), the mixed load at 10 slices/s held at 168 clients, at 4.5 KB per slice. That is the edge; 150 clients held in every repeat. The check now makes such repeats by itself, on a freshly started server. Other programs matter: two later runs reached 182 clients on an idle computer (3 of 3 repeats), but only 117, with repeats failing down to 75, while other work ran on it. These planes have about half the pixels of the preset slices, and larger ones cost more.
 
 For planning, 70% of the limit is used: 133 clients for the mixed load.
 

@@ -91,6 +91,7 @@
   }
  ],
  "failed_renders": 0,
+ "presets_predate_padding": true,
  "sweeps": [
   {
    "workload": "nearest only",

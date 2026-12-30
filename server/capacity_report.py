@@ -63,11 +63,12 @@ def _arbitrary_note(results):
         return ""
     held, pixels = one["held"], one["mean_pixels"]
     repeats = ""
-    if one.get("repeats"):  # further 12-second holds, added to results.json by hand
+    if one.get("repeats"):  # the load held again, see capacity.repeat_holds()
         tries = [r for r in one["repeats"] if r["clients"] == one["max_clients"]]
         steady = max((r["clients"] for r in one["repeats"] if not any(
             other["failures"] for other in one["repeats"] if other["clients"] <= r["clients"])), default=0)
-        repeats = (f" This is the edge: on a freshly started server, {sum(not r['failures'] for r in tries)} of {len(tries)} "
+        edge = "This is the edge: on" if any(r["failures"] for r in tries) else "On"
+        repeats = (f" {edge} a freshly started server, {sum(not r['failures'] for r in tries)} of {len(tries)} "
                    f"repeats at {one['max_clients']} clients held, and every one at up to **{steady}** did.")
     return f"""
 **Planes placed in the 3D view:** the rows above use the preset slices of the CSV files. With random valid 3- and \
@@ -111,6 +112,11 @@ def render_report(results):
                 f"**{math.floor(mixed['max_clients'] * PLANNING_MARGIN):,} clients** for the mixed load at "
                 f"{speeds[0]} slices/s.\n")
 
+    # Set by hand in results.json for the sweep of 2026-12-29; a new sweep does not have it.
+    predates = (" The rows for preset slices were measured before it. A later check at 190 clients gave a p95 of about "
+                "105 ms with and without the padding: the change makes no difference there, and 190 is the edge."
+                if results.get("presets_predate_padding") else "")
+
     return f"""# Capacity report
 
 Measured on {results['date']} with `python3 -m server.capacity` on one {machine['cpu']} \
@@ -120,7 +126,8 @@ with the {len(results['volumes'])} sample volumes loaded.
 ## Capacity
 
 The server column is measured. The link columns are calculated from the measured slice size.
-The smallest number in a row is the limit.
+The smallest number in a row is the limit. The search narrows a limit down to about 4%, so the numbers are \
+approximate.
 
 {_table(["Load", "This server (measured)", *(f"{name} link" for name in LINKS)], capacity)}
 {planning}{_arbitrary_note(results)}
@@ -178,13 +185,11 @@ moves came more than 20 ms late.
 confirmed the calculated sizes ({checks}). The number for the full budget is calculated from these sizes. It does not \
 include the memory of Python and the engines.
 - Failed renders: {results['failed_renders']}.
-
 - The 3D-view check uses the same steps. Each client starts from a random preset (axial, coronal, sagittal or \
 oblique, 3 or 4 points) and drags a random point or the centre to a random place the page allows, one second per drag. \
 The plane geometry is the page's own, but where real people drag is not known.
 - Trilinear on `mps` pads its working sizes to a few fixed ones, because every new size has to be compiled first. Before \
-this change, a single client dragging a trilinear plane could miss the service level. The rows for preset slices were \
-measured before it; a later check at 190 clients showed no difference.
+this change, a single client dragging a trilinear plane could miss the service level.{predates}
 
 Raw data: [steps.csv](steps.csv) has one row per step, [results.json](results.json) has everything.
 """

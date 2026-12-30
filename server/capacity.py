@@ -5,9 +5,9 @@
 Starts a real server on a free port and raises the number of simulated phones
 until the service level is missed, for each workload and slider speed.  Writes
 ``results.json`` (everything), ``steps.csv`` (one row per load step) and
-``CAPACITY.md`` (the report).  Takes about eight minutes; close other programs.
+``CAPACITY.md`` (the report).  Takes about ten minutes; close other programs.
 ``--arbitrary-only`` repeats just the check with planes placed in the 3D view
-(about two minutes) and keeps the other results.
+(two to six minutes) and keeps the other results.
 """
 
 import argparse
@@ -28,6 +28,7 @@ import psutil
 
 from .drags import Finger
 from .loadgen import LoadSpec, check_server, run_load
+from .planes import MAX_SIDE
 
 ROOT = Path(__file__).resolve().parent.parent
 WORKLOADS = {"nearest only": 0.0, "80% nearest / 20% trilinear": 0.2, "trilinear only": 1.0}
@@ -229,6 +230,22 @@ def sweep(server, workload, fps, step_seconds, confirm_seconds, mode="preset"):
                 peak_per_s=max(s["delivered_per_s"] for s in steps), steps=steps)
 
 
+def repeat_holds(server, workload, fps, limit, seconds, mode="preset", repeats=3):
+    """Hold the limit again a few times, then lower loads, until one holds every time.
+
+    Close to the limit a load may hold once and fail the next time.  Returns
+    ``[{"clients", "failures"}, ...]`` for the report.
+    """
+    holds, clients = [], limit
+    while clients > 0:
+        failures = [measure(server, workload, fps, clients, seconds, "repeat", mode)["failures"] for _ in range(repeats)]
+        holds += [dict(clients=clients, failures=f) for f in failures]
+        if not any(failures):
+            break
+        clients = min(clients - 1, int(clients * 0.9))
+    return holds
+
+
 def mean_pixels(data_dir, volumes, fps):
     """Mean output pixels per slice, with the clients spread evenly over the volumes."""
     from src.pipeline import load_valid_planes
@@ -244,7 +261,7 @@ def mean_pixels(data_dir, volumes, fps):
     for volume in volumes:
         planes = load_valid_planes(Path(data_dir) / sample_csv_name(volume["id"])).planes
         preset.append(sum(map(area, planes)) / len(planes))
-        fingers = [Finger(volume, fps, 1024, True, seed) for seed in range(40)]
+        fingers = [Finger(volume, fps, MAX_SIDE, True, seed) for seed in range(40)]
         areas = []
         for finger in fingers:
             for _ in range(100):
@@ -254,13 +271,25 @@ def mean_pixels(data_dir, volumes, fps):
     return dict(preset=round(sum(preset) / len(preset)), arbitrary=round(sum(arbitrary) / len(arbitrary)))
 
 
-def check_arbitrary(server, data_dir, step_seconds, confirm_seconds):
-    """The mixed load at the lower speed, with planes placed in the 3D view instead of preset slices."""
-    before = sum(lane["failed"] for lane in server.data()["lanes"].values())
-    result = sweep(server, MIXED, SPEEDS[0], step_seconds, confirm_seconds, mode="arbitrary")
-    failed = sum(lane["failed"] for lane in server.data()["lanes"].values()) - before
-    pixels = mean_pixels(data_dir, check_server(server.url), SPEEDS[0])
-    return dict(result, date=time.strftime("%Y-%m-%d"), step_seconds=step_seconds, confirm_seconds=confirm_seconds,
+def check_arbitrary(data_dir, step_seconds, confirm_seconds):
+    """The mixed load at the lower speed, with planes placed in the 3D view instead of preset slices.
+
+    The repeats run on a fresh server, which still has to compile most working
+    sizes (see ``src/projection_gpu.py``), like the server of a demo.
+    """
+    def failed_renders(server):
+        return sum(lane["failed"] for lane in server.data()["lanes"].values())
+
+    with ServerProcess(data_dir) as server:
+        time.sleep(1)
+        result = sweep(server, MIXED, SPEEDS[0], step_seconds, confirm_seconds, mode="arbitrary")
+        failed = failed_renders(server)
+        pixels = mean_pixels(data_dir, check_server(server.url), SPEEDS[0])
+    with ServerProcess(data_dir) as server:
+        time.sleep(1)
+        repeats = repeat_holds(server, MIXED, SPEEDS[0], result["max_clients"], confirm_seconds, mode="arbitrary")
+        failed += failed_renders(server)
+    return dict(result, repeats=repeats, date=time.strftime("%Y-%m-%d"), step_seconds=step_seconds, confirm_seconds=confirm_seconds,
                 failed_renders=failed, mean_pixels=pixels)
 
 
@@ -280,7 +309,7 @@ def run_all(data_dir, step_seconds, confirm_seconds):
         sweeps = [sweep(server, workload, fps, step_seconds, confirm_seconds)
                   for workload in WORKLOADS for fps in SPEEDS]
         failed = sum(lane["failed"] for lane in server.data()["lanes"].values())
-        arbitrary = check_arbitrary(server, data_dir, step_seconds, confirm_seconds)
+    arbitrary = check_arbitrary(data_dir, step_seconds, confirm_seconds)
     print("Memory check", flush=True)
     checks = []
     largest = max(data["volumes"], key=lambda v: v["nbytes"])
@@ -333,9 +362,7 @@ def main(argv=None):
     else:
         try:
             if args.arbitrary_only:
-                with ServerProcess(args.data) as server:
-                    time.sleep(1)
-                    results["arbitrary"] = check_arbitrary(server, args.data, *seconds)
+                results["arbitrary"] = check_arbitrary(args.data, *seconds)
             else:
                 results = run_all(args.data, *seconds)
         except (ConnectionError, RuntimeError) as err:

@@ -5,7 +5,7 @@ Measured on 2026-12-29 with `python3 -m server.capacity` on one Apple M4 (10 cor
 ## Capacity
 
 The server column is measured. The link columns are calculated from the measured slice size.
-The smallest number in a row is the limit.
+The smallest number in a row is the limit. The search narrows a limit down to about 4%, so the numbers are approximate.
 
 | Load | This server (measured) | 1 Gbps link | 10 Gbps link |
 |---|---|---|---|
@@ -76,8 +76,7 @@ Mean of 331,215 slices received (JPEG quality 80, plus an 8-byte header):
 - At the limits, at most 0.1% of the simulated slider moves came more than 20 ms late.
 - Memory: a volume counts with its copy in main memory and its copy for the GPU. Filling a 1 GB store for real confirmed the calculated sizes (56 volumes of 256×256×130 took 984 MB, calculated 984 MB; 3 volumes of 500×500×500 took 759 MB, calculated 759 MB). The number for the full budget is calculated from these sizes. It does not include the memory of Python and the engines.
 - Failed renders: 0.
-
 - The 3D-view check uses the same steps. Each client starts from a random preset (axial, coronal, sagittal or oblique, 3 or 4 points) and drags a random point or the centre to a random place the page allows, one second per drag. The plane geometry is the page's own, but where real people drag is not known.
-- Trilinear on `mps` pads its working sizes to a few fixed ones, because every new size has to be compiled first. Before this change, a single client dragging a trilinear plane could miss the service level. The rows for preset slices were measured before it; a later check at 190 clients showed no difference.
+- Trilinear on `mps` pads its working sizes to a few fixed ones, because every new size has to be compiled first. Before this change, a single client dragging a trilinear plane could miss the service level. The rows for preset slices were measured before it. A later check at 190 clients gave a p95 of about 105 ms with and without the padding: the change makes no difference there, and 190 is the edge.
 
 Raw data: [steps.csv](steps.csv) has one row per step, [results.json](results.json) has everything.

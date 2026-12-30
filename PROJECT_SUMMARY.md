@@ -5,7 +5,7 @@ Over five structured phases—plus a critical mid-project optimization (**Phase 
 
 While every phase added major capabilities, the defining engineering lesson of this project came from **Phase 3.5**: proving through empirical benchmarking that naive GPU acceleration can be *slower* than an optimized CPU kernel, diagnosing the exact synchronization bottleneck, and engineering a batched GPU pipeline that delivered up to a **$10\times$ speedup**.
 
-Version 3 (Phases 6–10) then turned this single-user platform into a **multi-client server**. Phones join by QR code, a dashboard shows the load live, and a measured capacity report states what one machine can serve: **190 clients** at 10 slices per second each. The suite has grown to **459 tests**. See [Version 3](#version-3-from-one-user-to-many-phases-610).
+Version 3 (Phases 6–11) then turned this single-user platform into a **multi-client server**. Phones join by QR code, a dashboard shows the load live, and a measured capacity report states what one machine can serve: **about 190 clients** at 10 preset slices per second each, or 150 that drag their own plane. The suite has grown to **460 tests**. See [Version 3](#version-3-from-one-user-to-many-phases-611).
 
 ---
 
@@ -36,6 +36,8 @@ Instead of accepting slow GPU performance or abandoning the GPU engine, we intro
 | **GPU Nearest (MPS)** | $0.5367\text{ s}$ (`224 FPS`) | $0.0537\text{ s}$ (`2,233 FPS`) | **$10.0\times$** | $100\%$ |
 | **GPU Trilinear (MPS)** | $0.7262\text{ s}$ (`165 FPS`) | $0.1145\text{ s}$ (`1,048 FPS`) | **$6.3\times$** | Smooth (anti-aliased) |
 | **Numba CPU (Baseline)** | $0.0180\text{ s}$ (`6,667 FPS`) | — | — | Reference |
+
+These are the numbers of the Phase 3.5 run. The README, the slides and the [appendix](#appendix-measurements) use a later run with 5 repeats: 1,972 FPS nearest, 944 FPS trilinear and 6,486 FPS for Numba.
 
 ### 5. The Takeaway
 Phase 3.5 turned a simple feature upgrade into a genuine systems-engineering result:
@@ -91,7 +93,7 @@ Phase 3.5 turned a simple feature upgrade into a genuine systems-engineering res
 
 ---
 
-## Version 3: From One User to Many (Phases 6–10)
+## Version 3: From One User to Many (Phases 6–11)
 
 ### Phase 6: Safe Shared Engine (`289 tests`)
 * **Found a crash that v2 never showed.** Eight threads calling the Numba kernel at once abort the whole Python process, because Numba's default threading layer does not allow concurrent parallel calls. A process-wide lock inside `project_plane_kernel` fixes it for every caller, and the new concurrency test does crash on the v2 code.
@@ -109,7 +111,7 @@ Phase 3.5 turned a simple feature upgrade into a genuine systems-engineering res
 
 ### Phase 9: Load Generator and Capacity Report (`375 tests`)
 * `server.loadgen` simulates phones, and `server.capacity` searches for the largest number that still meets the service level (p95 of at most 100 ms, at most 5% dropped).
-* **Result:** 190 clients in the mixed load. A 1 Gbps link would carry 972, so rendering is the limit. Details are in the [capacity report](docs/capacity/CAPACITY.md).
+* **Result:** about 190 clients in the mixed load, on preset slices. A 1 Gbps link would carry 972, so rendering is the limit. Details are in the [capacity report](docs/capacity/CAPACITY.md).
 * **Found before the demo:** macOS terminals allow only 256 open files per process, which would have stopped the server near its limit of 250 clients. It now raises that limit when it starts.
 * **Two measurement errors caught by checking odd results.** Worker processes started later and later because `time.monotonic()` starts at zero in each process on this Python version. A memory check was too high by exactly one volume because the check itself still held a reference to it.
 
@@ -117,11 +119,16 @@ Phase 3.5 turned a simple feature upgrade into a genuine systems-engineering res
 * Updated the [SRS](SRS.md), [SDD](SDD.md) and [README](README.md), including a [cloud-scaling design](SDD.md#15-cloud-scaling-design) (design only).
 * Added a six-slide [presentation](docs/presentation.html) and a [demo runbook](docs/DEMO_RUNBOOK.md).
 
-### Phase 11: Interactive Plane on the Phone (`459 tests`)
+### Phase 11: Interactive Plane on the Phone (`439 tests`)
 * Phones show the volume's bounding box in 3D, and users drag the points of the cutting plane. The page stores the plane as a centre, directions and lengths, so every drag gives a valid triangle or trapezoid.
 * The server accepts 3 or 4 points next to the slice index, checks them, and limits images to 1024 × 1024 pixels.
 * **Found while testing:** the sample volumes do not store their axes in the usual order, so a plane of constant z in the MRHead volume is sagittal. The presets now use the orientation in the file header.
-* **Found by load-testing dragged planes:** Apple GPUs compile their operations again for every new image size, so a single phone dragging in trilinear could fill the GPU thread. The engine now pads each pass to a few fixed sizes: about 2 ms instead of 17 ms for a new size, with byte-identical images. The mixed load with dragged planes then held at 168 clients (150 in every repeat).
+* **Found later, by load-testing dragged planes (`459 tests`):** Apple GPUs compile their operations again for every new image size, so a single phone dragging in trilinear could fill the GPU thread. The engine now pads each pass to a few fixed sizes: about 2 ms instead of 17 ms for a new size, with byte-identical images. The mixed load with dragged planes then held at 168 clients (150 in every repeat).
+
+### After Phase 11: Audit and Cleanup (`460 tests`)
+* Compared every document with the code, shortened the README and moved its older details into this file, the [SDD](SDD.md) and [docs/DATASETS.md](docs/DATASETS.md).
+* Rewrote `data/edge_cases.csv`, which came with another point order and referred to files that are not in this repository.
+* `server.capacity` now repeats the dragged-plane check by itself. The repeats behind the "150 in every repeat" figure had been run by hand.
 
 ### What v3 taught us
 * **The fastest engine depends on the job.** The Phase 3.5 result decided the server design: Numba for nearest, the GPU for trilinear, each on its own thread.
@@ -132,11 +139,68 @@ Phase 3.5 turned a simple feature upgrade into a genuine systems-engineering res
 
 ## Final Project Snapshot
 * **Branch:** `main` (v2 and v3 merged)
-* **Test Suite:** **459 passed, 0 failed** (`python3 -m pytest -v`)
+* **Test Suite:** **460 passed, 0 failed** (`python3 -m pytest -v`)
 * **Entry Points:**
   * CLI: `python3 Ex0.py <file.nrrd> <file.csv> <file.mp4>`
   * Web UI: `streamlit run app.py`
   * Benchmarks: `python3 benchmark.py <file.nrrd> <file.csv>`
   * Multi-client server: `python3 -m server`
-  * Load generator: `python3 -m server.loadgen --clients 130 --fps 10 --ramp 30`
-  * Capacity sweep: `python3 -m server.capacity`
+  * Load generator: `python3 -m server.loadgen --clients 130 --fps 10 --ramp 30`, or `--mode arbitrary` for planes dragged in 3D
+  * Capacity sweep: `python3 -m server.capacity`, or `--arbitrary-only` for dragged planes only
+
+---
+
+## Appendix: Measurements
+
+**Hardware:** Apple M4 (10-core CPU), 16 GB RAM, macOS 26.7 · Python 3.9.6, PyTorch 2.8.0 (MPS), Numba CPU.
+**Method:** `python3 benchmark.py <nrrd> <csv> --repeats 5`. Median of 5 runs; warm-up (JIT compilation, GPU start-up) excluded. Timings include copying every frame back to the CPU, as video export requires.
+
+### Frames per second by backend
+
+| Dataset | Volume | Planes | Numba CPU | GPU nearest per-frame | GPU nearest batched | GPU trilinear per-frame | GPU trilinear batched |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Onion | 256×256×130 uint8 | 120 | **6,486** | 602 | 1,972 | 452 | 944 |
+| Swiss Roll | 256×256×130 uint32 | 120 | **6,434** | 621 | 1,963 | 422 | 948 |
+| Biscuit Cake | 256×256×130 uint16 | 120 | **7,019** | 611 | 2,060 | 456 | 895 |
+| MR Head | 256×256×130 int16 | 280 | **7,138** | 632 | 2,119 | 444 | 907 |
+| Croissant | 500×500×500 uint8 | 100 | **2,390** | 333 | 382 | 187 | 190 |
+
+GPU nearest matches the Numba output on 100% of pixels for the 256×256×130 volumes in uint8/uint16/uint32, and ≥ 99.996% on MR Head and Croissant (MPS has only float32, see [SDD section 4](SDD.md#4-projection)). Trilinear is meant to differ: it interpolates instead of picking the nearest voxel.
+
+### Effect of batching (Onion, MPS)
+
+| GPU engine version | Nearest FPS | Trilinear FPS |
+| :--- | ---: | ---: |
+| First version (Phase 3): one plane per call, CPU–GPU sync inside each frame | 224 | 165 |
+| Per-frame today: one plane per call, no syncs inside the frame | 602 | 452 |
+| Batched today: `project_batch()`, many planes per GPU pass | **1,972** | **944** |
+| Gain, first version → batched | **8.8×** | **5.7×** |
+
+### Reading the results
+* **Performance requirement met by every backend.** On the 500³ Croissant volume, Numba runs at 2,390 FPS (required: 30, expected: 100). The slowest GPU mode, trilinear at 190 FPS, also exceeds 100.
+* **Numba CPU is the fastest backend on this machine.** A 256×256 frame takes about 0.15 ms in the parallel Numba kernel. PyTorch runs each step as a separate pass over millions of samples, and that overhead dominates at these frame sizes. The GPU engine is worth using mainly for **trilinear interpolation**, which the Numba kernel does not provide.
+* **Batching** removes per-frame GPU sync and transfer costs: about 3.3× for nearest and 2× for trilinear on the 256×256×130 datasets. On Croissant the gain is small: frames are large, so each pass is already efficient, and the volume exceeds 2²⁴ voxels, which forces slower 64-bit indexing on MPS.
+
+### Nearest neighbour vs. trilinear
+Top: full slice with the zoom region outlined. Bottom: 8× zoom on the region with the strongest edges. Nearest neighbour shows stair-stepped edges; trilinear gives smooth gradients.
+
+**Onion**
+
+![Onion: nearest neighbour vs. trilinear](benchmark_results/onion_nearest_vs_trilinear.png)
+
+**Swiss Roll**
+
+![Swiss Roll: nearest neighbour vs. trilinear](benchmark_results/swiss_roll_nearest_vs_trilinear.png)
+
+### Original CLI Results (v1)
+The first version (single-file `Ex0.py`) was benchmarked on an Apple Silicon M4 MacBook Pro across the 5 datasets, with earlier plane files than today's (150 and 130 planes). It exceeded the required 30 FPS minimum (NFR-01) and the 100 FPS target (NFR-02) for the 500x500x500 matrix.
+
+| Scan Name | Dimensions | Frames Generated | Performance (FPS) | Output File |
+| :--- | :--- | :--- | :--- | :--- |
+| Croissant | 500 x 500 x 500 | 150 | 1967.35 FPS | https://github.com/user-attachments/assets/2ad93e57-3d53-4481-b7b1-e0db636fa8b2 |
+| MR Head | 256 x 256 x 130 | 130 | 5691.36 FPS | https://github.com/user-attachments/assets/20653681-83bb-41d2-9af9-b12730b9d910 |
+| Onion | 256 x 256 x 130 | 130 | 5541.21 FPS | https://github.com/user-attachments/assets/fba44435-9410-45bd-9a2b-74d3e5d25dec |
+| Swiss Roll | 256 x 256 x 130 | 130 | 5511.77 FPS | https://github.com/user-attachments/assets/27b450ff-a889-49b1-89b6-ebdd24ced08f |
+| Biscuit Cake | 256 x 256 x 130 | 130 | 5606.46 FPS | https://github.com/user-attachments/assets/335ec5ae-e305-4460-b2ee-729ffb46252f |
+
+These v1 videos were not mirror-corrected. v2 flips frames horizontally by default (`--no-flip` restores the old orientation).

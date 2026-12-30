@@ -1,0 +1,58 @@
+# Sample Datasets
+
+The volumes and plane files in `data/`. Each picture shows axial, coronal, sagittal and oblique slices. See the [README](../README.md#sample-data) for a short overview.
+
+## 1. Biscuit Cake
+<img width="1760" height="506" alt="biscuit_cake" src="https://github.com/user-attachments/assets/db6d4822-0951-46d1-9078-08ab6acaf1ab" />
+
+* **File:** `biscuit_cake.nrrd` (planes: `biscuit_cake.csv`, 120)
+* **Dimensions:** 256 x 256 x 130
+* **Voxel Size:** 1 x 1 x 1.3 mm
+* **Type:** uint16
+
+---
+
+## 2. Swiss Roll
+<img width="1760" height="506" alt="swiss_roll" src="https://github.com/user-attachments/assets/4d779254-db09-4fae-aeb2-919ed991d8f8" />
+
+* **File:** `swiss_roll.nrrd` (planes: `swiss_roll.csv`, 120)
+* **Dimensions:** 256 x 256 x 130
+* **Voxel Size:** 1.1 x 1.1 x 1.43 mm
+* **Type:** uint32
+
+---
+
+## 3. Onion
+<img width="1760" height="506" alt="onion" src="https://github.com/user-attachments/assets/c2422155-1c79-470f-aa42-7bc5d52cf850" />
+
+* **File:** `onion.nrrd` (planes: `onion.csv`, 120)
+* **Dimensions:** 256 x 256 x 130
+* **Voxel Size:** 0.55 x 0.55 x 0.715 mm
+* **Type:** uint8
+
+---
+
+## 4. Croissant
+<img width="1760" height="506" alt="croissant" src="https://github.com/user-attachments/assets/08b385c4-4884-4404-aa80-3c9c6d57a0a0" />
+
+* **File:** `croissant.nrrd` (planes: `croissant.csv`, 100)
+* **Dimensions:** 500 x 500 x 500
+* **Voxel Size:** 0.37 x 0.37 x 0.37 mm
+* **Type:** uint8
+
+---
+
+## 5. MR Head
+<img width="1760" height="506" alt="MRHead_1" src="https://github.com/user-attachments/assets/a55cd669-ba34-4523-826f-7156f7421127" />
+
+* **File:** `MRHead_1.nrrd` (planes: `head.csv`, 280)
+* **Dimensions:** 256 x 256 x 130
+* **Voxel Size:** 1 x 1 x 1.3 mm
+* **Type:** int16
+
+---
+
+## Extra plane files
+
+* **`edge_cases.csv`**: 16 rows for the 256 x 256 x 130 volumes. 8 are rendered, including an oblique plane, planes partly and completely outside the volume, and a plane without area. The other 8 are skipped: 4 have invalid geometry and 4 are unreadable. Comments in the file explain each row.
+* **`lecturer_example.csv`**: 4 rows, of which 2 are skipped. Line 4 is a triangle that is not isosceles. Line 5 is a trapezoid whose legs differ (300 and 400) when its points are read in the order `a1, a2, b, c`, which this project uses.
