@@ -1,9 +1,10 @@
 """Start the multi-client slice server.
 
     python3 -m server [--host 0.0.0.0] [--port 8000] [--data data] [--budget-gb N]
-                       [--max-clients N] [--no-flip]
+                       [--max-clients N] [--no-flip] [--no-browser]
 
 Phones scan the QR code printed here, or shown full screen at /join.
+In an interactive terminal the dashboard opens in the default web browser.
 """
 
 import argparse
@@ -11,7 +12,9 @@ import logging
 import os
 import socket
 import sys
+import threading
 import time
+import webbrowser
 
 import uvicorn
 
@@ -35,6 +38,8 @@ def parse_args(argv=None):
     parser.add_argument("--budget-gb", type=float, help="memory for volumes (default: 8, or half of the RAM)")
     parser.add_argument("--max-clients", type=int, default=MAX_CLIENTS, help="default: %(default)s")
     parser.add_argument("--no-flip", action="store_true", help="do not mirror slices like the video export")
+    parser.add_argument("--no-browser", action="store_true",
+                        help="do not open the dashboard in the web browser (only done in an interactive terminal)")
     args = parser.parse_args(argv)
     if args.budget_gb is not None and args.budget_gb <= 0:
         parser.error("--budget-gb must be positive")
@@ -54,6 +59,37 @@ def open_socket(host, port):
         sock.close()
         raise
     return sock
+
+
+def wants_browser(args):
+    """Open a browser only for a person at a terminal, never for scripts, pipes or tests."""
+    return not args.no_browser and all(s is not None and s.isatty() for s in (sys.stdin, sys.stdout))
+
+
+def open_browser(url):
+    """Open ``url`` from a separate thread: starting a browser can take seconds."""
+    def run():
+        try:
+            opened = webbrowser.open(url)
+        except Exception:  # the server must keep running whatever the browser does
+            opened = False
+        if not opened:
+            print(f"Could not open a web browser. Open {url} yourself.", file=sys.stderr)
+
+    threading.Thread(target=run, name="open-browser", daemon=True).start()
+
+
+class ReadyServer(uvicorn.Server):
+    """uvicorn server that calls ``on_ready`` once it accepts connections."""
+
+    def __init__(self, config, on_ready=None):
+        super().__init__(config)
+        self._on_ready = on_ready
+
+    async def startup(self, sockets=None):
+        await super().startup(sockets=sockets)
+        if self.started and self._on_ready is not None:
+            self._on_ready()
 
 
 def main(argv=None):
@@ -91,14 +127,15 @@ def main(argv=None):
         if others and args.host in ("0.0.0.0", ""):
             print(f"           wrong network? Restart with --host {' or '.join(others)}")
     local = "127.0.0.1" if args.host in ("0.0.0.0", "") else args.host
-    print(f"QR page:   http://{local}:{port}/join\nDashboard: http://{local}:{port}/dashboard\nStop with Ctrl+C.", flush=True)
+    dashboard = f"http://{local}:{port}/dashboard"
+    print(f"QR page:   http://{local}:{port}/join\nDashboard: {dashboard}\nStop with Ctrl+C.", flush=True)
 
     # JPEGs do not compress further, so per-message deflate would only cost CPU.
     config = uvicorn.Config(create_app(store, volumes, args.host, port, flip=not args.no_flip,
                                        max_clients=args.max_clients),
                             log_level="warning", ws_max_size=1024, ws_per_message_deflate=False,
                             timeout_graceful_shutdown=2)
-    uvicorn.Server(config).run(sockets=[sock])
+    ReadyServer(config, (lambda: open_browser(dashboard)) if wants_browser(args) else None).run(sockets=[sock])
     return 0
 
 

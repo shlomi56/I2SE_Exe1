@@ -149,7 +149,7 @@ class ServerProcess:
         self._log = tempfile.TemporaryFile()
         self._process = subprocess.Popen(
             [sys.executable, "-m", "server", "--host", "127.0.0.1", "--port", str(port), "--data", str(data_dir),
-             "--max-clients", str(max_clients)], cwd=ROOT, stdout=self._log, stderr=subprocess.STDOUT)
+             "--max-clients", str(max_clients), "--no-browser"], cwd=ROOT, stdout=self._log, stderr=subprocess.STDOUT)
 
     def __enter__(self):
         deadline = time.monotonic() + 60

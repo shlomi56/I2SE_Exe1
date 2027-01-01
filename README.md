@@ -69,7 +69,7 @@ python3 -m server                                                   # prints a Q
 The [demo runbook](docs/DEMO_RUNBOOK.md) has the rehearsal checklist, the running order and the backup plan.
 
 1. **Start the server** with `python3 -m server`. If macOS asks, allow incoming connections. If the QR code shows the address of the wrong network, restart with `--host <address>`.
-2. **Open the dashboard** at <http://127.0.0.1:8000/dashboard>. Visitors scan its QR code, or the full-screen one at <http://127.0.0.1:8000/join>.
+2. **Show the dashboard.** It opens in your web browser once the server is ready; `--no-browser` turns this off. Its address is <http://127.0.0.1:8000/dashboard>. Visitors scan its QR code, or the full-screen one at <http://127.0.0.1:8000/join>.
 3. **Slice on the phone.** Drag the orange points to tilt and resize the plane, the white centre to move it along its normal, and anywhere else to turn the box. "3 pts" and "4 pts" choose a triangle or a trapezoid. "Preset slices" switches to a slider through the planes of the CSV file, or through generated axial slices if the volume has none.
 4. **Add simulated phones** from a second terminal. Ctrl+C stops them.
 
@@ -82,7 +82,7 @@ On an Apple GPU, run the second command once before visitors join. The GPU compi
 
 | Command | Options |
 | :--- | :--- |
-| `python3 -m server` | `--host`, `--port`, `--data` (folder; every 3D `.nrrd` in it is served, and a volume without `<name>.csv` gets axial slices), `--budget-gb` (memory for volumes, default 8 or half of the RAM), `--max-clients` (default 250), `--no-flip` |
+| `python3 -m server` | `--host`, `--port`, `--data` (folder; every 3D `.nrrd` in it is served, and a volume without `<name>.csv` gets axial slices), `--budget-gb` (memory for volumes, default 8 or half of the RAM), `--max-clients` (default 250), `--no-flip`, `--no-browser` (do not open the dashboard; it also stays closed when the server is not started from an interactive terminal) |
 | `python3 -m server.loadgen` | `--clients`, `--fps` (positions per second), `--mode preset\|arbitrary`, `--trilinear-ratio` (default 0.2), `--ramp` and `--duration` (seconds), `--url`, `--processes`, `--json FILE` |
 | `python3 -m server.capacity` | Repeats the capacity measurement (about ten minutes). `--arbitrary-only`: only dragged planes (two to six minutes); `--quick`, `--report-only` |
 
@@ -169,14 +169,14 @@ The server loads all eight at start, using 1,082 MB of its memory budget (Apple 
 | What it is | A command-line script | A modular engine with GPU support, benchmarks and a web UI | A server for many phones at once |
 | Users | One, offline | One, interactive | Many, live, on different volumes |
 | Key result | 1,967 FPS on a 500³ volume | 944 FPS trilinear on the GPU | About 190 clients on preset slices |
-| Automated tests | 133 | 269 | 498 |
+| Automated tests | 133 | 269 | 509 |
 
 The version 1 command still works unchanged. The [project summary](PROJECT_SUMMARY.md) covers every phase: what was built, what went wrong and what was learned.
 
 ## Tests
 
 ```bash
-python3 -m pytest -v      # 498 tests
+python3 -m pytest -v      # 509 tests
 ```
 
 Tests are skipped if they need a GPU, sample data or server packages that are missing. [SDD section 9](SDD.md#9-testing-strategy) lists what each file covers.

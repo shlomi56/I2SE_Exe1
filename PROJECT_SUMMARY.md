@@ -142,7 +142,7 @@ Phase 3.5 turned a simple feature upgrade into a genuine systems-engineering res
 
 ## Final Project Snapshot
 * **Branch:** `main` (v2 and v3 merged)
-* **Test Suite:** **498 passed, 0 failed** (`python3 -m pytest -v`)
+* **Test Suite:** **509 passed, 0 failed** (`python3 -m pytest -v`)
 * **Entry Points:**
   * CLI: `python3 Ex0.py <file.nrrd> <file.csv> <file.mp4>`
   * Web UI: `streamlit run app.py`

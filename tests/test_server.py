@@ -9,6 +9,7 @@ import time
 import types
 import urllib.error
 import urllib.request
+import webbrowser
 
 import cv2
 import nrrd
@@ -22,7 +23,7 @@ import uvicorn  # noqa: E402
 import websockets  # noqa: E402
 
 from server import __main__ as cli  # noqa: E402
-from server import network  # noqa: E402
+from server import capacity, network  # noqa: E402
 from server.app import create_app, parse_request, preload, register_samples  # noqa: E402
 from server.metrics import LATENCY_SAMPLES, LoadMonitor  # noqa: E402
 from server.planes import axial_planes  # noqa: E402
@@ -128,10 +129,87 @@ def test_preload_without_volumes_fails_clearly():
 def test_cli_reports_a_busy_port_and_an_empty_folder(tmp_path, capsys):
     with cli.open_socket("127.0.0.1", 0) as busy:
         busy.listen()
-        assert cli.main(["--host", "127.0.0.1", "--port", str(busy.getsockname()[1])]) == 1
+        assert cli.main(["--host", "127.0.0.1", "--port", str(busy.getsockname()[1]), "--no-browser"]) == 1
     assert "cannot listen" in capsys.readouterr().err
-    assert cli.main(["--host", "127.0.0.1", "--port", "0", "--data", str(tmp_path)]) == 1
+    assert cli.main(["--host", "127.0.0.1", "--port", "0", "--data", str(tmp_path), "--no-browser"]) == 1
     assert "No volume could be loaded" in capsys.readouterr().err
+
+
+class _Stream:
+    def __init__(self, tty):
+        self.isatty = lambda: tty
+
+
+@pytest.mark.parametrize(
+    "flags, stdin, stdout, expected",
+    [
+        ([], _Stream(True), _Stream(True), True),
+        (["--no-browser"], _Stream(True), _Stream(True), False),
+        ([], _Stream(True), _Stream(False), False),  # output goes to a file or a pipe
+        ([], _Stream(False), _Stream(True), False),
+        ([], None, _Stream(True), False),            # started without standard input
+    ],
+)
+def test_browser_only_opens_for_a_person_at_a_terminal(monkeypatch, flags, stdin, stdout, expected):
+    args = cli.parse_args(flags)
+    with monkeypatch.context() as m:
+        m.setattr(cli.sys, "stdin", stdin)
+        m.setattr(cli.sys, "stdout", stdout)
+        wanted = cli.wants_browser(args)
+    assert wanted is expected
+
+
+@pytest.mark.parametrize("flags, terminal, opens", [([], True, True), (["--no-browser"], True, False),
+                                                     ([], False, False)])
+def test_dashboard_opens_once_the_server_answers(tmp_path, monkeypatch, capsys, flags, terminal, opens):
+    nrrd.write(str(tmp_path / "small.nrrd"), np.zeros((8, 8, 8), dtype=np.uint8))
+    opened, done = [], threading.Event()
+
+    def fake_open(url):
+        try:
+            with urllib.request.urlopen(url, timeout=10) as reply:
+                opened.append((url, reply.status))
+        except OSError as err:
+            opened.append((url, err))
+        done.set()
+        return True
+
+    async def main_loop(self):
+        """Run until the page was opened, or long enough to notice an unwanted tab."""
+        deadline = time.monotonic() + (15 if opens else 0.5)
+        while not done.is_set() and time.monotonic() < deadline:
+            await asyncio.sleep(0.01)
+
+    monkeypatch.setattr(webbrowser, "open", fake_open)
+    monkeypatch.setattr(uvicorn.Server, "main_loop", main_loop)
+    for stream in (cli.sys.stdin, cli.sys.stdout):
+        monkeypatch.setattr(stream, "isatty", lambda: terminal, raising=False)
+    assert cli.main(["--host", "127.0.0.1", "--port", "0", "--data", str(tmp_path), *flags]) == 0
+    printed = [line.split()[-1] for line in capsys.readouterr().out.splitlines() if line.startswith("Dashboard:")]
+    assert len(printed) == 1 and printed[0].endswith("/dashboard")  # shown in every case
+    assert opened == ([(printed[0], 200)] if opens else [])
+
+
+@pytest.mark.parametrize("error", [None, webbrowser.Error("no browser")])
+def test_a_missing_browser_is_only_reported(monkeypatch, capsys, error):
+    def fail(url):
+        if error:
+            raise error
+        return False
+
+    monkeypatch.setattr(webbrowser, "open", fail)
+    cli.open_browser("http://127.0.0.1:8000/dashboard")
+    for thread in threading.enumerate():
+        if thread.name == "open-browser":
+            thread.join(timeout=10)
+    assert "Open http://127.0.0.1:8000/dashboard yourself" in capsys.readouterr().err
+
+
+def test_capacity_sweep_never_opens_a_browser(monkeypatch, tmp_path):
+    commands = []
+    monkeypatch.setattr(capacity.subprocess, "Popen", lambda command, **_: commands.append(command))
+    capacity.ServerProcess(tmp_path)
+    assert "--no-browser" in commands[0]
 
 
 # =========================================================================== QR address

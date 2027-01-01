@@ -232,7 +232,7 @@ The CLI opens the writer with the size of the first valid plane and writes each 
 
 ## 9. Testing Strategy
 
-The suite has 498 tests (`python3 -m pytest -v`).
+The suite has 509 tests (`python3 -m pytest -v`).
 
 | Area | File | Tests | Approach |
 | :--- | :--- | ---: | :--- |
@@ -247,7 +247,7 @@ The suite has 498 tests (`python3 -m pytest -v`).
 | Interactive 3D mode | `test_plane_editor.py` | 32 | Geometry identical to the phone page; presets for three axis orders; invalid points; headless runs with planes sent in place of the browser. Dragging and throttling were checked by hand-run scripts in a real browser |
 | Concurrency | `test_concurrency.py` | 6 | Many threads render at once and every image is compared with the single-threaded result |
 | Volume memory | `test_volume_store.py` | 14 | Budget, eviction order, pinning, one shared load for concurrent callers |
-| Server and dashboard | `test_server.py` | 55 | Scheduler with a blocked render thread; a real server on a free port with 24 WebSocket clients, each checking that it gets the slice it asked for |
+| Server and dashboard | `test_server.py` | 66 | Scheduler with a blocked render thread; a real server on a free port with 24 WebSocket clients, each checking that it gets the slice it asked for |
 | Planes placed by clients | `test_interactive_plane.py` | 64 | Valid, invalid, malformed and oversized points; mixed shapes in one batch; 24 WebSocket clients with their own planes, each image compared with a single render of that plane |
 | Load generator and capacity | `test_loadgen.py` | 42 | Simulated phones against slow, silent and disconnecting servers; counts compared with a real server; simulated drags; limit search, repeats and report arithmetic |
 
@@ -321,7 +321,7 @@ flowchart LR
 
 | Module | Responsibility |
 | :--- | :--- |
-| `server/__main__.py` | Command line: bind the port, load and warm up all volumes, print the QR code, run uvicorn |
+| `server/__main__.py` | Command line: bind the port, load and warm up all volumes, print the QR code, run uvicorn, open the dashboard once it accepts connections (interactive terminals only, `--no-browser` turns it off) |
 | `server/app.py` | Pages, message checking, one `ClientConnection` per WebSocket |
 | `server/scheduler.py` | `RenderScheduler`: the two render threads and their queues |
 | `server/planes.py` | Checks planes placed by clients; reads the patient orientation from the NRRD header |

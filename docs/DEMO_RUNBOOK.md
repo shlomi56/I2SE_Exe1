@@ -8,13 +8,13 @@ Commands, rehearsal checklist and backup video for the live demo. Run everything
 | :--- | :--- | :--- |
 | 1. Local speed, CPU vs. GPU | 1 | `python3 benchmark.py data/onion.nrrd data/onion.csv --png /tmp/onion.png` |
 | 2. Server | 1 | `caffeinate -dims python3 -m server` |
-| 3. Dashboard | browser | <http://127.0.0.1:8000/dashboard> |
+| 3. Dashboard | browser | Opens by itself once the server is ready. Otherwise <http://127.0.0.1:8000/dashboard> |
 | 4. Full-screen QR code | browser | <http://127.0.0.1:8000/join> |
 | 5. GPU warm-up | 2 | `python3 -m server.loadgen --mode arbitrary --clients 50 --fps 10 --duration 30` |
 | 6. Load ramp, preset slices | 2 | `python3 -m server.loadgen --clients 100 --fps 10 --ramp 30 --duration 60` |
 | 7. Load ramp, dragged planes (optional) | 2 | `python3 -m server.loadgen --mode arbitrary --clients 50 --fps 10 --ramp 30 --duration 60` |
 
-`caffeinate` keeps the Mac awake. Run step 1 before starting the server: both use the same cores and would slow each other down.
+`caffeinate` keeps the Mac awake. Add `--no-browser` to step 2 if the dashboard should not open by itself, for example when restarting the server while its tab is still open. Run step 1 before starting the server: both use the same cores and would slow each other down.
 
 **Do the warm-up after every server start, before visitors join.** Apple GPUs compile their operations for each new image size, and dragged planes come in many sizes. Thirty seconds of simulated drags get most of this done, so the first real phones do not wait for it. Round trips can be high during the warm-up itself.
 
